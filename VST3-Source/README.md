@@ -1,6 +1,6 @@
 # SD-EQ (VST3)
 
-12-Band Zero-Latency Parametric & Dynamic Equalizer built with **JUCE 8** and **C++20**.
+Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer built with **JUCE 8** and **C++20**. Bands are added as needed, ReaEQ-style: **up to 24 bands**, starting from **6 bands**.
 
 ## Prerequisites
 

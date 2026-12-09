@@ -33,15 +33,16 @@ SDEQProcessor::SDEQProcessor()
     soloPtr     = apvts.getRawParameterValue("band_solo");
     autoGainPtr = apvts.getRawParameterValue("auto_gain");
     charModePtr = apvts.getRawParameterValue("char_mode");
+    numBandsPtr = apvts.getRawParameterValue("num_bands");
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout SDEQProcessor::createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
-    const float defFreqs[kNumBands] = { 30.0f, 60.0f, 120.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 3500.0f, 5000.0f, 8000.0f, 12000.0f, 16000.0f };
-    const int defTypes[kNumBands] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2 };
+    const float defFreqs[12] = { 30.0f, 60.0f, 120.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 3500.0f, 5000.0f, 8000.0f, 12000.0f, 16000.0f };
+    const int defTypes[12] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2 };
 
-    for (int i = 0; i < kNumBands; ++i)
+    for (int i = 0; i < 12; ++i)
     {
         const auto p = "b" + juce::String(i + 1) + "_";
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
@@ -87,6 +88,50 @@ juce::AudioProcessorValueTreeState::ParameterLayout SDEQProcessor::createParamet
     params.push_back(std::make_unique<juce::AudioParameterBool>("band_solo", "Band Solo", false));
     params.push_back(std::make_unique<juce::AudioParameterBool>("auto_gain", "Auto Gain", false));
     params.push_back(std::make_unique<juce::AudioParameterInt>("char_mode", "Character Mode", 0, 2, 0));
+
+    // Bands 13-24 appended after the original 12 bands + globals so existing
+    // sessions keep their parameter indices. New-band defaults: Bell, 1000 Hz,
+    // 0 dB, Q 0.71, Stereo, active, 12 dB slope, dynamic off, INT sidechain.
+    for (int i = 12; i < kNumBands; ++i)
+    {
+        const auto p = "b" + juce::String(i + 1) + "_";
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            p + "freq", "Band " + juce::String(i + 1) + " Freq",
+            juce::NormalisableRange<float>(20.0f, 20000.0f, 0.1f, 0.25f), 1000.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            p + "gain", "Band " + juce::String(i + 1) + " Gain",
+            juce::NormalisableRange<float>(-18.0f, 18.0f, 0.1f), 0.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            p + "q", "Band " + juce::String(i + 1) + " Q",
+            juce::NormalisableRange<float>(0.2f, 12.0f, 0.01f, 0.4f), 0.71f));
+        params.push_back(std::make_unique<juce::AudioParameterInt>(
+            p + "type", "Band " + juce::String(i + 1) + " Type", 0, 7, 0));
+        params.push_back(std::make_unique<juce::AudioParameterInt>(
+            p + "stereo", "Band " + juce::String(i + 1) + " Stereo", 0, 4, 0));
+        params.push_back(std::make_unique<juce::AudioParameterBool>(
+            p + "active", "Band " + juce::String(i + 1) + " Active", true));
+        params.push_back(std::make_unique<juce::AudioParameterInt>(
+            p + "slope", "Band " + juce::String(i + 1) + " Slope", 0, 5, 1));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            p + "dyn_rng", "Band " + juce::String(i + 1) + " Dyn Range",
+            juce::NormalisableRange<float>(-18.0f, 18.0f, 0.1f), 0.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            p + "dyn_thr", "Band " + juce::String(i + 1) + " Dyn Thresh",
+            juce::NormalisableRange<float>(-48.0f, 0.0f, 0.5f), -18.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            p + "dyn_atk", "Band " + juce::String(i + 1) + " Dyn Attack",
+            juce::NormalisableRange<float>(1.0f, 100.0f, 0.5f, 0.4f), 10.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            p + "dyn_rel", "Band " + juce::String(i + 1) + " Dyn Release",
+            juce::NormalisableRange<float>(10.0f, 1000.0f, 1.0f, 0.4f), 80.0f));
+        params.push_back(std::make_unique<juce::AudioParameterBool>(
+            p + "ext_sc", "Band " + juce::String(i + 1) + " Ext SC", false));
+        params.push_back(std::make_unique<juce::AudioParameterInt>(
+            p + "sc_flt", "Band " + juce::String(i + 1) + " SC Filter", 0, 5, 0));
+    }
+
+    params.push_back(std::make_unique<juce::AudioParameterInt>(
+        "num_bands", "Number of Bands", 1, kNumBands, 6));
 
     return { params.begin(), params.end() };
 }
@@ -139,7 +184,11 @@ void SDEQProcessor::setCurrentProgram(int index)
     if (index < 0 || index >= getNumPrograms()) return;
     currentProgram = index;
     const auto& preset = sd::dsp::kFactoryPresets[static_cast<size_t>(index)];
-    for (int i = 0; i < kNumBands; ++i)
+    // Factory presets stay 12-band: set the count to 12 and load 12 bands.
+    // Bands 13+ are left unchanged.
+    if (auto* numBandsParam = apvts.getParameter("num_bands"))
+        numBandsParam->setValueNotifyingHost(numBandsParam->convertTo0to1(12.0f));
+    for (int i = 0; i < static_cast<int>(preset.bands.size()); ++i)
     {
         const auto p = "b" + juce::String(i + 1) + "_";
         const auto& b = preset.bands[static_cast<size_t>(i)];
@@ -184,6 +233,49 @@ void SDEQProcessor::toggleAB()
 void SDEQProcessor::copyCurrentToOtherAB()
 {
     otherSlotState = apvts.copyState().createCopy();
+}
+
+void SDEQProcessor::addBand()
+{
+    const int n = getNumBands();
+    if (n >= kNumBands) return;
+    // Set the new band (index n, 0-based) to new-band defaults, then raise the count.
+    const auto p = "b" + juce::String(n + 1) + "_";
+    auto setParam = [&](const juce::String& id, float rawVal)
+    {
+        if (auto* param = apvts.getParameter(id))
+            param->setValueNotifyingHost(param->convertTo0to1(rawVal));
+    };
+    setParam(p + "freq", 1000.0f); setParam(p + "gain", 0.0f); setParam(p + "q", 0.71f);
+    setParam(p + "type", 0.0f); setParam(p + "stereo", 0.0f); setParam(p + "active", 1.0f);
+    setParam(p + "slope", 1.0f); setParam(p + "dyn_rng", 0.0f); setParam(p + "dyn_thr", -18.0f);
+    setParam(p + "dyn_atk", 10.0f); setParam(p + "dyn_rel", 80.0f); setParam(p + "ext_sc", 0.0f);
+    setParam(p + "sc_flt", 0.0f);
+    setParam("num_bands", static_cast<float>(n + 1));
+    agDirty = true;
+}
+
+void SDEQProcessor::removeBand(int idx)
+{
+    const int n = getNumBands();
+    if (n <= 1 || idx < 0 || idx >= n) return;
+    // Shift bands idx+1..n-1 down by one (copy raw values via normalized values).
+    static const char* suf[13] = { "freq", "gain", "q", "type", "stereo", "active", "slope",
+                                   "dyn_rng", "dyn_thr", "dyn_atk", "dyn_rel", "ext_sc", "sc_flt" };
+    for (int i = idx; i < n - 1; ++i)
+    {
+        const auto src = "b" + juce::String(i + 2) + "_";
+        const auto dst = "b" + juce::String(i + 1) + "_";
+        for (const char* s : suf)
+        {
+            if (auto* sp = apvts.getParameter(src + s))
+                if (auto* dp = apvts.getParameter(dst + s))
+                    dp->setValueNotifyingHost(sp->getValue());
+        }
+    }
+    if (auto* param = apvts.getParameter("num_bands"))
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(n - 1)));
+    agDirty = true;
 }
 
 sd::dsp::BandParams SDEQProcessor::getBandParamsSnapshot(int bandIdx) const noexcept
@@ -237,10 +329,11 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     const bool autoGainOn = autoGainPtr->load(std::memory_order_relaxed) > 0.5f;
     const float scaleMul  = scalePtr->load(std::memory_order_relaxed) * 0.01f;
     const int charMode    = std::clamp(static_cast<int>(charModePtr->load(std::memory_order_relaxed)), 0, 2);
+    const int numBands    = getNumBands();
 
     std::array<sd::dsp::BandParams, kNumBands> bpList;
     bool eqChanged = (std::abs(scaleMul - lastAgScale) > 1e-5f);
-    for (int i = 0; i < kNumBands; ++i)
+    for (int i = 0; i < numBands; ++i)
     {
         const auto bp = getBandParamsSnapshot(i);
         const auto& prev = lastAgBands[static_cast<size_t>(i)];
@@ -262,7 +355,7 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         {
             const float fEv = 80.0f * std::pow(125.0f, static_cast<float>(pt) / 23.0f);
             float m1 = 1.0f, m2 = 1.0f;
-            for (int i = 0; i < kNumBands; ++i)
+            for (int i = 0; i < numBands; ++i)
             {
                 const auto& bp = bpList[static_cast<size_t>(i)];
                 if (!bp.active || (bp.type == sd::dsp::FilterType::HighPass || bp.type == sd::dsp::FilterType::LowPass)) continue;
@@ -296,7 +389,7 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     }
     wasBypassed = bypassed;
 
-    const int sbIdx = soloBandIdx.load(std::memory_order_relaxed);
+    const int sbIdx = std::clamp(soloBandIdx.load(std::memory_order_relaxed), 0, numBands - 1);
     const auto& sb = bpList[static_cast<size_t>(sbIdx)];
     if (soloOn && !bypassed)
     {
@@ -378,7 +471,7 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             }
             else
             {
-                for (auto& b : bands) b.processSample(l, r, scL, scR);
+                for (int bi = 0; bi < numBands; ++bi) bands[static_cast<size_t>(bi)].processSample(l, r, scL, scR);
                 const float og = outGainS.getNextValue();
                 l *= og; r *= og;
                 if (charMode > 0)

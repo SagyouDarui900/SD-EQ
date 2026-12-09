@@ -5,7 +5,7 @@
 class SDEQProcessor : public juce::AudioProcessor
 {
 public:
-    static constexpr int kNumBands = 12;
+    static constexpr int kNumBands = 24; // maximum bands; processed count is num_bands (default 6)
     static constexpr int kSpecSize = 2048;
     static constexpr int kEnvLen = 64;
 
@@ -48,8 +48,15 @@ public:
                            std::array<float, kSpecSize>& postOut) const noexcept;
     void copyEnvRing(std::array<float, kEnvLen>& out) const noexcept;
 
-    void setSelectedBandForSolo(int idx) noexcept { soloBandIdx.store(std::clamp(idx, 0, kNumBands - 1), std::memory_order_relaxed); }
+    void setSelectedBandForSolo(int idx) noexcept { soloBandIdx.store(std::clamp(idx, 0, getNumBands() - 1), std::memory_order_relaxed); }
     int getSelectedBandForSolo() const noexcept { return soloBandIdx.load(std::memory_order_relaxed); }
+
+    int getNumBands() const noexcept
+    {
+        return numBandsPtr ? std::clamp(static_cast<int>(numBandsPtr->load(std::memory_order_relaxed)), 1, kNumBands) : 6;
+    }
+    void addBand();
+    void removeBand(int idx);
 
     void toggleAB();
     void copyCurrentToOtherAB();
@@ -67,7 +74,7 @@ private:
         std::atomic<float> *dynRng = nullptr, *dynThr = nullptr, *dynAtk = nullptr, *dynRel = nullptr, *extSc = nullptr, *scFlt = nullptr;
     };
     std::array<BandParamPtrs, kNumBands> bandPtrs {};
-    std::atomic<float> *outGainPtr = nullptr, *scalePtr = nullptr, *bypassPtr = nullptr, *soloPtr = nullptr, *autoGainPtr = nullptr, *charModePtr = nullptr;
+    std::atomic<float> *outGainPtr = nullptr, *scalePtr = nullptr, *bypassPtr = nullptr, *soloPtr = nullptr, *autoGainPtr = nullptr, *charModePtr = nullptr, *numBandsPtr = nullptr;
     std::array<sd::dsp::BandParams, kNumBands> lastAgBands {};
     float lastAgScale = -1.0f, cachedAutoGainDb = 0.0f;
     bool agDirty = true;

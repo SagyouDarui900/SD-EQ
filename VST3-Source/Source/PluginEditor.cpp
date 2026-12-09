@@ -78,7 +78,7 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
         eqGraph.repaint();
     };
 
-    // Column 1: 12 Band Buttons + Active + Slope + 8 Filter Types
+    // Column 1: Band Buttons + Active + Slope + 8 Filter Types
     for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
     {
         bandBtns[static_cast<size_t>(i)].setButtonText("B" + juce::String(i + 1));
@@ -86,6 +86,24 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
         bandBtns[static_cast<size_t>(i)].onClick = [this, i]() { selectBand(i); };
         bandBtns[static_cast<size_t>(i)].addMouseListener(this, false);
     }
+
+    initCapBtn(plusBtn, *this, false, false);
+    plusBtn.onClick = [this]()
+    {
+        processor.addBand();
+        selectBand(processor.getNumBands() - 1);
+        updateControlStates();
+        repaint();
+    };
+    initCapBtn(minusBtn, *this, false, false);
+    minusBtn.onClick = [this]()
+    {
+        const int del = selectedBand;
+        processor.removeBand(del);
+        selectBand(std::min(del, processor.getNumBands() - 1));
+        updateControlStates();
+        repaint();
+    };
 
     initCapBtn(activeBtn, *this, false, true);
     initCapBtn(slopeBtn, *this, true, false);
@@ -168,9 +186,9 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
             if (auto* param = processor.apvts.getParameter("b" + juce::String(selectedBand + 1) + "_" + suf))
                 param->setValueNotifyingHost(param->convertTo0to1(val));
         };
-        setP("freq", defF[selectedBand]); setP("gain", 0.0f); setP("q", 0.71f);
+        setP("freq", selectedBand < 12 ? defF[selectedBand] : 1000.0f); setP("gain", 0.0f); setP("q", 0.71f);
         setP("type", selectedBand == 0 ? 1.0f : selectedBand == 11 ? 2.0f : 0.0f);
-        setP("stereo", 0.0f); setP("active", selectedBand < 6 ? 1.0f : 0.0f);
+        setP("stereo", 0.0f); setP("active", (selectedBand < 6 || selectedBand >= 12) ? 1.0f : 0.0f);
         setP("slope", 1.0f); setP("dyn_rng", 0.0f); setP("dyn_thr", -18.0f);
         setP("dyn_atk", 10.0f); setP("dyn_rel", 80.0f); setP("ext_sc", 0.0f);
         setP("sc_flt", 0.0f);
@@ -196,7 +214,7 @@ SDEQEditor::~SDEQEditor()
 
 void SDEQEditor::selectBand(int b)
 {
-    selectedBand = std::clamp(b, 0, SDEQProcessor::kNumBands - 1);
+    selectedBand = std::clamp(b, 0, processor.getNumBands() - 1);
     eqGraph.setSelectedBand(selectedBand);
     processor.setSelectedBandForSolo(selectedBand);
     rebindBandAttachments();
@@ -224,9 +242,28 @@ void SDEQEditor::rebindBandAttachments()
 
 void SDEQEditor::updateControlStates()
 {
+    const int numBands = processor.getNumBands();
+    if (selectedBand >= numBands)
+    {
+        // Count shrank (preset load, A/B toggle, automation): move selection into range
+        selectedBand = numBands - 1;
+        eqGraph.setSelectedBand(selectedBand);
+        processor.setSelectedBandForSolo(selectedBand);
+        rebindBandAttachments();
+    }
     const auto bp = processor.getBandParamsSnapshot(selectedBand);
+    if (numBands != layoutNumBands)
+    {
+        layoutNumBands = numBands;
+        resized();
+    }
     for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
+    {
         bandBtns[static_cast<size_t>(i)].setToggleState(i == selectedBand, juce::dontSendNotification);
+        bandBtns[static_cast<size_t>(i)].setVisible(i < numBands);
+    }
+    plusBtn.setEnabled(numBands < SDEQProcessor::kNumBands);
+    minusBtn.setEnabled(numBands > 1);
 
     activeBtn.setButtonText(bp.active ? "ON" : "OFF");
     const int ty = static_cast<int>(bp.type);
@@ -327,7 +364,7 @@ void SDEQEditor::mouseDown(const juce::MouseEvent& e)
     if (e.eventComponent == &modeBtn) { showModeMenu(&modeBtn); return; }
     if (e.eventComponent == &scBtn)   { showScMenu(&scBtn);     return; }
     if (e.eventComponent == &abBtn)   { showAbMenu(&abBtn);     return; }
-    for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
+    for (int i = 0; i < processor.getNumBands(); ++i)
     {
         if (e.eventComponent == &bandBtns[static_cast<size_t>(i)])
         {
@@ -392,7 +429,7 @@ void SDEQEditor::paint(juce::Graphics& g)
     g.fillRect(ox + 14 * sc, oy + 52 * sc, 136 * sc, 14 * sc);
     g.setColour(pal.textInverted);
     g.setFont(lnf.monoFont(10.5f * sc));
-    g.drawText("12-BAND // DECRAMPED", juce::Rectangle<float>(ox + 18 * sc, oy + 52 * sc, 128 * sc, 14 * sc), juce::Justification::left);
+    g.drawText(juce::String(processor.getNumBands()) + "-BAND // DECRAMPED", juce::Rectangle<float>(ox + 18 * sc, oy + 52 * sc, 128 * sc, 14 * sc), juce::Justification::left);
 
     g.setFont(lnf.displayFont(10.5f * sc));
     g.drawText("BAND " + juce::String(selectedBand + 1) + " FREQ", juce::Rectangle<float>(ox + 14 * sc, oy + 78 * sc, 136 * sc, 14 * sc), juce::Justification::left);
@@ -574,12 +611,23 @@ void SDEQEditor::resized()
     const float colW = (mainW - 42.0f * sc) / 3.0f;
     const float c1x = mainX + 14.0f * sc, c2x = c1x + colW + 7.0f * sc, c3x = c2x + colW + 7.0f * sc;
 
-    for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
+    // Band buttons: dynamic grid (bands + "+" + "-"); shrinks as the count grows
+    const int totalBtns = processor.getNumBands() + 2;
+    const int bbCols = totalBtns <= 14 ? 4 : totalBtns <= 20 ? 6 : 8;
+    const int bbRows = (totalBtns + bbCols - 1) / bbCols;
+    const float bbPitch = bbRows <= 3 ? 22.0f * sc : 17.0f * sc;
+    const float bbH = bbRows <= 3 ? 18.0f * sc : 15.0f * sc;
+    const float bbW = colW / static_cast<float>(bbCols) - 3 * sc;
+    auto bandBtnBounds = [&](int idx)
     {
-        const float bx = c1x + (i % 4) * (colW / 4.0f);
-        const float by = ctrlY + 29 * sc + static_cast<float>(i / 4) * 22 * sc;
-        bandBtns[static_cast<size_t>(i)].setBounds(juce::Rectangle<float>(bx, by, colW / 4.0f - 3 * sc, 18 * sc).toNearestInt());
-    }
+        const float bx = c1x + static_cast<float>(idx % bbCols) * (colW / static_cast<float>(bbCols));
+        const float by = ctrlY + 29 * sc + static_cast<float>(idx / bbCols) * bbPitch;
+        return juce::Rectangle<float>(bx, by, bbW, bbH).toNearestInt();
+    };
+    for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
+        bandBtns[static_cast<size_t>(i)].setBounds(bandBtnBounds(i));
+    plusBtn.setBounds(bandBtnBounds(processor.getNumBands()));
+    minusBtn.setBounds(bandBtnBounds(processor.getNumBands() + 1));
     const float halfW = (colW - 6 * sc) * 0.5f;
     activeBtn.setBounds(juce::Rectangle<float>(c1x, ctrlY + 102 * sc, halfW, 20 * sc).toNearestInt());
     slopeBtn.setBounds(juce::Rectangle<float>(c1x + halfW + 4 * sc, ctrlY + 102 * sc, halfW, 20 * sc).toNearestInt());

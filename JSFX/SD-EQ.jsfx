@@ -1,4 +1,4 @@
-desc:SD-EQ // 12-Band Zero-Latency Parametric + Dynamic EQ
+desc:SD-EQ // Up to 20-Band Zero-Latency Parametric + Dynamic EQ
 // Based on SD-Series Design Guidelines (Flat 2000s Vector UI, White/Orange)
 
 in_pin:left input
@@ -10,7 +10,8 @@ out_pin:right output
 
 options:gfx_hz=60
 
-// 12 sliders per band x 12 bands = 144 sliders (+ 5 global = 149 <= 256 REAPER v6.79+ limit)
+// 12 sliders per band x up to 20 bands = 240 sliders (+ num_bands + 5 global = 246 <= 256 REAPER v6.79+ limit)
+// Bands 1-12 use slider1-144, globals slider145-149, num_bands slider150, bands 13-20 slider151-246
 slider1:30<20,20000,1>-B1 Freq (Hz)
 slider2:0<-18,18,0.1>-B1 Gain (dB)
 slider3:0.71<0.2,12,0.01>-B1 Q
@@ -171,13 +172,111 @@ slider146:100<50,200,1>-Gain Scale (%)
 slider147:0<0,1,1>-Bypass
 slider148:0<0,1,1>-Band Solo
 slider149:0<0,1,1>-Auto Gain
+slider150:6<1,20,1>-Num Bands
+slider151:1000<20,20000,1>-B13 Freq (Hz)
+slider152:0<-18,18,0.1>-B13 Gain (dB)
+slider153:0.71<0.2,12,0.01>-B13 Q
+slider154:0<0,7,1>-B13 Type
+slider155:0<0,4,1>-B13 Stereo
+slider156:1<0,1,1>-B13 Active
+slider157:1<0,3,1>-B13 Slope (0=6,1=12,2=24,3=48dB)
+slider158:0<-18,18,0.1>-B13 Dyn Range (dB)
+slider159:-18<-48,0,0.5>-B13 Dyn Thresh (dB)
+slider160:10<1,100,0.5>-B13 Dyn Attack (ms)
+slider161:80<10,1000,1>-B13 Dyn Release (ms)
+slider162:0<0,1,1>-B13 Dyn SC (0=INT,1=EXT3/4)
+slider163:1000<20,20000,1>-B14 Freq (Hz)
+slider164:0<-18,18,0.1>-B14 Gain (dB)
+slider165:0.71<0.2,12,0.01>-B14 Q
+slider166:0<0,7,1>-B14 Type
+slider167:0<0,4,1>-B14 Stereo
+slider168:1<0,1,1>-B14 Active
+slider169:1<0,3,1>-B14 Slope (0=6,1=12,2=24,3=48dB)
+slider170:0<-18,18,0.1>-B14 Dyn Range (dB)
+slider171:-18<-48,0,0.5>-B14 Dyn Thresh (dB)
+slider172:10<1,100,0.5>-B14 Dyn Attack (ms)
+slider173:80<10,1000,1>-B14 Dyn Release (ms)
+slider174:0<0,1,1>-B14 Dyn SC (0=INT,1=EXT3/4)
+slider175:1000<20,20000,1>-B15 Freq (Hz)
+slider176:0<-18,18,0.1>-B15 Gain (dB)
+slider177:0.71<0.2,12,0.01>-B15 Q
+slider178:0<0,7,1>-B15 Type
+slider179:0<0,4,1>-B15 Stereo
+slider180:1<0,1,1>-B15 Active
+slider181:1<0,3,1>-B15 Slope (0=6,1=12,2=24,3=48dB)
+slider182:0<-18,18,0.1>-B15 Dyn Range (dB)
+slider183:-18<-48,0,0.5>-B15 Dyn Thresh (dB)
+slider184:10<1,100,0.5>-B15 Dyn Attack (ms)
+slider185:80<10,1000,1>-B15 Dyn Release (ms)
+slider186:0<0,1,1>-B15 Dyn SC (0=INT,1=EXT3/4)
+slider187:1000<20,20000,1>-B16 Freq (Hz)
+slider188:0<-18,18,0.1>-B16 Gain (dB)
+slider189:0.71<0.2,12,0.01>-B16 Q
+slider190:0<0,7,1>-B16 Type
+slider191:0<0,4,1>-B16 Stereo
+slider192:1<0,1,1>-B16 Active
+slider193:1<0,3,1>-B16 Slope (0=6,1=12,2=24,3=48dB)
+slider194:0<-18,18,0.1>-B16 Dyn Range (dB)
+slider195:-18<-48,0,0.5>-B16 Dyn Thresh (dB)
+slider196:10<1,100,0.5>-B16 Dyn Attack (ms)
+slider197:80<10,1000,1>-B16 Dyn Release (ms)
+slider198:0<0,1,1>-B16 Dyn SC (0=INT,1=EXT3/4)
+slider199:1000<20,20000,1>-B17 Freq (Hz)
+slider200:0<-18,18,0.1>-B17 Gain (dB)
+slider201:0.71<0.2,12,0.01>-B17 Q
+slider202:0<0,7,1>-B17 Type
+slider203:0<0,4,1>-B17 Stereo
+slider204:1<0,1,1>-B17 Active
+slider205:1<0,3,1>-B17 Slope (0=6,1=12,2=24,3=48dB)
+slider206:0<-18,18,0.1>-B17 Dyn Range (dB)
+slider207:-18<-48,0,0.5>-B17 Dyn Thresh (dB)
+slider208:10<1,100,0.5>-B17 Dyn Attack (ms)
+slider209:80<10,1000,1>-B17 Dyn Release (ms)
+slider210:0<0,1,1>-B17 Dyn SC (0=INT,1=EXT3/4)
+slider211:1000<20,20000,1>-B18 Freq (Hz)
+slider212:0<-18,18,0.1>-B18 Gain (dB)
+slider213:0.71<0.2,12,0.01>-B18 Q
+slider214:0<0,7,1>-B18 Type
+slider215:0<0,4,1>-B18 Stereo
+slider216:1<0,1,1>-B18 Active
+slider217:1<0,3,1>-B18 Slope (0=6,1=12,2=24,3=48dB)
+slider218:0<-18,18,0.1>-B18 Dyn Range (dB)
+slider219:-18<-48,0,0.5>-B18 Dyn Thresh (dB)
+slider220:10<1,100,0.5>-B18 Dyn Attack (ms)
+slider221:80<10,1000,1>-B18 Dyn Release (ms)
+slider222:0<0,1,1>-B18 Dyn SC (0=INT,1=EXT3/4)
+slider223:1000<20,20000,1>-B19 Freq (Hz)
+slider224:0<-18,18,0.1>-B19 Gain (dB)
+slider225:0.71<0.2,12,0.01>-B19 Q
+slider226:0<0,7,1>-B19 Type
+slider227:0<0,4,1>-B19 Stereo
+slider228:1<0,1,1>-B19 Active
+slider229:1<0,3,1>-B19 Slope (0=6,1=12,2=24,3=48dB)
+slider230:0<-18,18,0.1>-B19 Dyn Range (dB)
+slider231:-18<-48,0,0.5>-B19 Dyn Thresh (dB)
+slider232:10<1,100,0.5>-B19 Dyn Attack (ms)
+slider233:80<10,1000,1>-B19 Dyn Release (ms)
+slider234:0<0,1,1>-B19 Dyn SC (0=INT,1=EXT3/4)
+slider235:1000<20,20000,1>-B20 Freq (Hz)
+slider236:0<-18,18,0.1>-B20 Gain (dB)
+slider237:0.71<0.2,12,0.01>-B20 Q
+slider238:0<0,7,1>-B20 Type
+slider239:0<0,4,1>-B20 Stereo
+slider240:1<0,1,1>-B20 Active
+slider241:1<0,3,1>-B20 Slope (0=6,1=12,2=24,3=48dB)
+slider242:0<-18,18,0.1>-B20 Dyn Range (dB)
+slider243:-18<-48,0,0.5>-B20 Dyn Thresh (dB)
+slider244:10<1,100,0.5>-B20 Dyn Attack (ms)
+slider245:80<10,1000,1>-B20 Dyn Release (ms)
+slider246:0<0,1,1>-B20 Dyn SC (0=INT,1=EXT3/4)
 
 @init
 ext_nodenorm = 1;
 gfx_ext_retina = 1;
 pdc_delay = 0;
 
-NUM_BANDS = 12;
+MAX_BANDS = 20;
+g_num_bands = 6; // refreshed from slider150 by refresh_num_bands() in cache_block_params() / @gfx
 SLIDER_STRIDE = 12;
 BAND_STRIDE = 56;
 // 0..2: freq_s, gain_s, q_s
@@ -190,13 +289,13 @@ BAND_STRIDE = 56;
 // 39..42: ic1_L3, ic2_L3, ic1_R3, ic2_R3 (Stage 3 for 48dB)
 // 43..46: ic1_L4, ic2_L4, ic1_R4, ic2_R4 (Stage 4 for 48dB)
 // 47: last_slope, 48..51: det_a1,det_a2,det_a3,det_k, 52: det_valid
-BAND_MEM = 0;
-GFX_COEFF_MEM = 700;   // 12 bands * 8 slots = 96
-SOLO_MEM = 820;        // 8 coeffs + 8 states
-AUTOGAIN_MEM = 860;    // 12 bands * 8 slots = 96
+BAND_MEM = 0;           // 20 bands * 56 slots = 1120
+GFX_COEFF_MEM = 1120;  // 20 bands * 12 slots = 240
+SOLO_MEM = 1360;       // 8 coeffs + 8 states
+AUTOGAIN_MEM = 1376;   // 20 bands * 8 slots = 160
 
 ENV_LEN = 64;
-ENV_MEM = 1024;
+ENV_MEM = 1536;
 
 FFT_SIZE = 2048;
 SPEC_PRE_RING  = 2048;   // 2048 Pre-EQ samples
@@ -248,20 +347,90 @@ delta_c  = 1.0 - exp(-1.0 / (0.080 * srate));
 out_gain_s = 10 ^ (slider145 / 20);
 g_was_bypassed = 0;
 i_init = 0;
-loop(NUM_BANDS,
+loop(MAX_BANDS,
   b_init = BAND_MEM + i_init * BAND_STRIDE;
-  b_init[0] = (i_init == 0 ? 30 : i_init == 1 ? 60 : i_init == 2 ? 120 : i_init == 3 ? 250 : i_init == 4 ? 500 : i_init == 5 ? 1000 : i_init == 6 ? 2000 : i_init == 7 ? 3500 : i_init == 8 ? 5000 : i_init == 9 ? 8000 : i_init == 10 ? 12000 : 16000);
+  b_init[0] = (i_init == 0 ? 30 : i_init == 1 ? 60 : i_init == 2 ? 120 : i_init == 3 ? 250 : i_init == 4 ? 500 : i_init == 5 ? 1000 : i_init == 6 ? 2000 : i_init == 7 ? 3500 : i_init == 8 ? 5000 : i_init == 9 ? 8000 : i_init == 10 ? 12000 : i_init == 11 ? 16000 : 1000);
   b_init[1] = 0.0;
   b_init[2] = 0.71;
   i_init += 1;
 );
 
-function b_sl(b, off) ( b * SLIDER_STRIDE + off + 1; );
+// Bands 1-12 map to slider1-144; bands 13-20 map to slider151-246 (slider150 is num_bands)
+function b_sl(b, off) ( b < 12 ? b * SLIDER_STRIDE + off + 1 : 151 + (b - 12) * SLIDER_STRIDE + off; );
 
 function get_def_freq(b) (
   b == 0 ? 30 : b == 1 ? 60 : b == 2 ? 120 : b == 3 ? 250 :
   b == 4 ? 500 : b == 5 ? 1000 : b == 6 ? 2000 : b == 7 ? 3500 :
-  b == 8 ? 5000 : b == 9 ? 8000 : b == 10 ? 12000 : 16000;
+  b == 8 ? 5000 : b == 9 ? 8000 : b == 10 ? 12000 : b == 11 ? 16000 : 1000;
+);
+
+// Current processed band count from slider150 (1..MAX_BANDS); clamps sel_band into range
+function refresh_num_bands() (
+  g_num_bands = max(1, min(MAX_BANDS, floor(slider150 + 0.5)));
+  sel_band = min(sel_band, g_num_bands - 1);
+);
+
+// Reset one band to its defaults (bands 1-12 keep original defaults; bands 13-20 use new-band defaults)
+function reset_band_sliders(b) local(df, ty, ac, rsi2) (
+  df = get_def_freq(b);
+  ty = b == 0 ? 1 : b == 11 ? 2 : 0;
+  ac = (b < 6 || b >= 12) ? 1 : 0;
+  slider(b_sl(b, 0)) = df; slider(b_sl(b, 1)) = 0; slider(b_sl(b, 2)) = 0.71;
+  slider(b_sl(b, 3)) = ty;
+  slider(b_sl(b, 4)) = 0; slider(b_sl(b, 5)) = ac; slider(b_sl(b, 6)) = 1;
+  slider(b_sl(b, 7)) = 0; slider(b_sl(b, 8)) = -18;
+  slider(b_sl(b, 9)) = 10; slider(b_sl(b, 10)) = 80; slider(b_sl(b, 11)) = 0;
+  rsi2 = 0; loop(12, sliderchange(b_sl(b, rsi2)); rsi2 += 1;);
+);
+
+// Append a band at the end with new-band defaults (Bell, 1000 Hz, 0 dB, Q 0.71, Stereo, active)
+function add_band() local(nb, rsi2) (
+  g_num_bands < MAX_BANDS ? (
+    nb = g_num_bands;
+    slider(b_sl(nb, 0)) = 1000; slider(b_sl(nb, 1)) = 0; slider(b_sl(nb, 2)) = 0.71;
+    slider(b_sl(nb, 3)) = 0; slider(b_sl(nb, 4)) = 0; slider(b_sl(nb, 5)) = 1; slider(b_sl(nb, 6)) = 1;
+    slider(b_sl(nb, 7)) = 0; slider(b_sl(nb, 8)) = -18;
+    slider(b_sl(nb, 9)) = 10; slider(b_sl(nb, 10)) = 80; slider(b_sl(nb, 11)) = 0;
+    rsi2 = 0; loop(12, sliderchange(b_sl(nb, rsi2)); rsi2 += 1;);
+    slider150 = nb + 1; sliderchange(150);
+    sel_band = nb;
+    ag_dirty = 1; cache_block_params();
+  );
+);
+
+// Delete the selected band; later bands shift down by one (parameter values copied)
+function delete_band() local(db, si, oi) (
+  g_num_bands > 1 ? (
+    db = sel_band;
+    si = db;
+    loop(g_num_bands - 1 - db,
+      oi = 0; loop(12, slider(b_sl(si, oi)) = slider(b_sl(si + 1, oi)); oi += 1;);
+      si += 1;
+    );
+    si = db;
+    loop(g_num_bands - 1 - db,
+      oi = 0; loop(12, sliderchange(b_sl(si, oi)); oi += 1;);
+      si += 1;
+    );
+    slider150 = g_num_bands - 1; sliderchange(150);
+    ag_dirty = 1; cache_block_params();
+  );
+);
+
+// Band-button grid geometry for the current band count (+ "+" and "-" after the bands)
+bb_cols = 4; bb_rows = 3; bb_pitch = 22; bb_h = 18;
+function update_band_btn_layout() local(total) (
+  total = g_num_bands + 2;
+  bb_cols = total <= 14 ? 4 : 6;
+  bb_rows = floor((total + bb_cols - 1) / bb_cols);
+  bb_pitch = bb_rows <= 3 ? 22 * sc : 17 * sc;
+  bb_h = bb_rows <= 3 ? 18 * sc : 15 * sc;
+);
+
+function band_btn_pos(idx) (
+  bb_bx = c1x + (idx % bb_cols) * (col_w / bb_cols);
+  bb_by = ctrl_y + 29 * sc + floor(idx / bb_cols) * bb_pitch;
+  bb_bw = (col_w / bb_cols) - 3 * sc;
 );
 
 function calc_svf_to(out_ptr, fc, gdb, qv, btype, bslope) local(g, k, A, a1, a2, a3, m0, m1, m2, w0, decramp) (
@@ -317,13 +486,14 @@ function calc_svf_to(out_ptr, fc, gdb, qv, btype, bslope) local(g, k, A, a1, a2,
 );
 
 function cache_block_params() local(i, base, scale_mul, atk_ms, rel_ms, ag_sum, pt, f_ev, w_ev, m_ch1, m_ch2, ap, ty_b, st_b, r_ev, r2, k_b, m0_b, m1_b, m2_b, nr, ni, dr, di, msq) (
+  refresh_num_bands();
   scale_mul = slider146 * 0.01;
   g_bypassed = slider147 > 0.5;
   g_solo_on = slider148 > 0.5;
   g_autogain = slider149 > 0.5;
 
   i = 0;
-  loop(NUM_BANDS,
+  loop(g_num_bands,
     base = BAND_MEM + i * BAND_STRIDE;
     nv0 = slider(b_sl(i, 0)); nv1 = slider(b_sl(i, 1)) * scale_mul; nv2 = slider(b_sl(i, 2));
     nv3 = floor(slider(b_sl(i, 3)) + 0.5); nv4 = floor(slider(b_sl(i, 4)) + 0.5); nv5 = slider(b_sl(i, 5)) > 0.5;
@@ -350,7 +520,7 @@ function cache_block_params() local(i, base, scale_mul, atk_ms, rel_ms, ag_sum, 
   (g_autogain && ag_dirty) ? (
     ag_dirty = 0;
     i = 0;
-    loop(NUM_BANDS,
+    loop(g_num_bands,
       base = BAND_MEM + i * BAND_STRIDE;
       (base[28] && (base[26] <= 2 || base[26] == 5)) ? (
         calc_svf_to(AUTOGAIN_MEM + i * 8, base[23], base[24], base[25], base[26], base[29]);
@@ -364,7 +534,7 @@ function cache_block_params() local(i, base, scale_mul, atk_ms, rel_ms, ag_sum, 
       w_ev = tan($pi * min(f_ev, srate * 0.45) / srate);
       m_ch1 = 1.0; m_ch2 = 1.0;
       i = 0;
-      loop(NUM_BANDS,
+      loop(g_num_bands,
         base = BAND_MEM + i * BAND_STRIDE;
         ty_b = base[26];
         (base[28] && (ty_b <= 2 || ty_b == 5)) ? (
@@ -483,7 +653,7 @@ g_bypassed ? (
     g_was_bypassed = 0;
     out_gain_s = g_out_target;
     ri = 0;
-    loop(NUM_BANDS,
+    loop(g_num_bands,
       rbase = BAND_MEM + ri * BAND_STRIDE;
       rbase[36] = 0; rbase[52] = 0;
       ri += 1;
@@ -491,7 +661,7 @@ g_bypassed ? (
   );
   !g_solo_on ? (
   i = 0;
-  loop(NUM_BANDS,
+  loop(g_num_bands,
     base = BAND_MEM + i * BAND_STRIDE;
     base[28] ? (
       t_freq = base[23]; t_gain = base[24]; t_q = base[25];
@@ -862,7 +1032,7 @@ idle_counter = (idle_counter + 1) % 30;
   
   set_hex(c_textMain); gfx_rect(ox + 14 * sc, oy + 52 * sc, 136 * sc, 14 * sc);
   gfx_setfont(3);
-  set_hex(c_textInv); gfx_x = ox + 18 * sc; gfx_y = oy + 54 * sc; gfx_drawstr("12-BAND // DECRAMPED");
+  set_hex(c_textInv); gfx_x = ox + 18 * sc; gfx_y = oy + 54 * sc; gfx_drawstr("DYN-BAND // DECRAMPED");
   
   gfx_setfont(8);
   set_hex(c_decor); gfx_x = ox + 14 * sc; gfx_y = oy + 448 * sc; gfx_drawstr("SD-SERIES");
@@ -939,6 +1109,9 @@ gfx_blit(0, 1, 0);
 col_w = (main_w - 42 * sc) / 3.0;
 c1x = main_x + 14 * sc; c2x = c1x + col_w + 7 * sc; c3x = c2x + col_w + 7 * sc;
 
+refresh_num_bands();
+update_band_btn_layout();
+
 sb_freq = slider(b_sl(sel_band, 0));
 sb_gain = slider(b_sl(sel_band, 1));
 sb_q    = slider(b_sl(sel_band, 2));
@@ -1008,7 +1181,7 @@ update_spec_curve(SPEC_POST_RING, SPEC_POST_DISP);
 scale_mul = slider146 * 0.01;
 has_ms_or_lr = 0;
 bi = 0;
-loop(NUM_BANDS,
+loop(g_num_bands,
   b_on = slider(b_sl(bi, 5)) > 0.5;
   st_b = floor(slider(b_sl(bi, 4)) + 0.5);
   (b_on && st_b > 0) ? has_ms_or_lr = 1;
@@ -1036,7 +1209,7 @@ loop(N_PTS + 1,
   w_eval = tan($pi * min(f_eval, srate * 0.45) / srate);
   mag_sq_ch1 = 1.0; mag_sq_ch2 = 1.0; mag_sq_sel = 1.0;
   bi = 0;
-  loop(NUM_BANDS,
+  loop(g_num_bands,
     gp = GFX_COEFF_MEM + bi * 12;
     b_on = gp[8];
     (b_on || bi == sel_band) ? (
@@ -1216,9 +1389,9 @@ has_ms_or_lr ? (
   gfx_x = gx + gw - 30 * sc; gfx_y = gy + 2 * sc; gfx_drawstr("S/R");
 );
 
-// 12 Band Nodes + Dynamic Excursion Bar
+// Band Nodes + Dynamic Excursion Bar
 bi = 0;
-loop(NUM_BANDS,
+loop(g_num_bands,
   base = BAND_MEM + bi * BAND_STRIDE;
   nx = freq_to_x(slider(b_sl(bi, 0)), gx, gw);
   b_ty = floor(slider(b_sl(bi, 3)) + 0.5);
@@ -1296,18 +1469,29 @@ gfx_x = mx + 44 * sc; gfx_y = my + mh - 31 * sc;
 gfx_drawstr(sprintf(#, "dS %+.1fdB", delta_S_db));
 
 // --- ALIGNED 3-COLUMN BOTTOM-RIGHT CONTROLS (Bottom flush at ctrl_y + 218*sc) ---
-// Column 1: 12 Band Select (3x4), Active + 6/12/24/48dB Slope, 8 Filter Types (2x4)
+// Column 1: Band Select (dynamic grid) + "+" / "-" add/remove, Active + 6/12/24/48dB Slope, 8 Filter Types (2x4)
 bi = 0;
-loop(NUM_BANDS,
-  bx = c1x + (bi % 4) * (col_w / 4.0);
-  by = ctrl_y + 29 * sc + floor(bi / 4) * 22 * sc;
-  bw = (col_w / 4.0) - 3 * sc; bh = 18 * sc;
-  is_s = (bi == sel_band);
-  b_on_i = slider(b_sl(bi, 5)) > 0.5;
-  draw_capsule(bx, by, bw, bh, 9 * sc, is_s, is_s ? c_accent : c_baseBg, b_on_i ? c_accent : c_border);
+loop(g_num_bands + 2,
+  band_btn_pos(bi);
+  bx = bb_bx; by = bb_by; bw = bb_bw; bh = bb_h;
+  bi < g_num_bands ? (
+    is_s = (bi == sel_band);
+    b_on_i = slider(b_sl(bi, 5)) > 0.5;
+    draw_capsule(bx, by, bw, bh, 9 * sc, is_s, is_s ? c_accent : c_baseBg, b_on_i ? c_accent : c_border);
+    set_hex(is_s ? c_textInv : (b_on_i ? c_textMain : c_border));
+    b_lbl = sprintf(#, "B%d", bi + 1);
+  ) : bi == g_num_bands ? (
+    plus_dis = g_num_bands >= MAX_BANDS;
+    draw_capsule(bx, by, bw, bh, 9 * sc, 0, c_baseBg, plus_dis ? c_border : c_accent);
+    set_hex(plus_dis ? c_border : c_textMain);
+    b_lbl = "+";
+  ) : (
+    minus_dis = g_num_bands <= 1;
+    draw_capsule(bx, by, bw, bh, 9 * sc, 0, c_baseBg, minus_dis ? c_border : c_accent);
+    set_hex(minus_dis ? c_border : c_textMain);
+    b_lbl = "-";
+  );
   gfx_setfont(8);
-  set_hex(is_s ? c_textInv : (b_on_i ? c_textMain : c_border));
-  b_lbl = sprintf(#, "B%d", bi + 1);
   gfx_measurestr(b_lbl, blw, blh);
   gfx_x = bx + (bw - blw) * 0.5; gfx_y = by + (bh - blh) * 0.5; gfx_drawstr(b_lbl);
   bi += 1;
@@ -1485,7 +1669,7 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
     hit_b = -1;
     in_rect(mouse_x, mouse_y, gx - 8 * sc, gy - 8 * sc, gw + 16 * sc, gh + 16 * sc) ? (
       bi = 0; best_d = 14 * sc;
-      loop(NUM_BANDS,
+      loop(g_num_bands,
         nx = freq_to_x(slider(b_sl(bi, 0)), gx, gw);
         b_ty = floor(slider(b_sl(bi, 3)) + 0.5);
         ny = (b_ty >= 3) ? db_to_y(0, gy, gh) : max(gy + 5*sc, min(gy + gh - 5*sc, db_to_y(slider(b_sl(bi, 1)), gy, gh)));
@@ -1495,9 +1679,9 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
       );
     ) : (
       bi = 0;
-      loop(NUM_BANDS,
-        bx = c1x + (bi % 4) * (col_w / 4.0); by = ctrl_y + 29 * sc + floor(bi / 4) * 22 * sc; bw = (col_w / 4.0) - 3 * sc;
-        in_rect(mouse_x, mouse_y, bx, by, bw, 18 * sc) ? hit_b = bi;
+      loop(g_num_bands,
+        band_btn_pos(bi);
+        in_rect(mouse_x, mouse_y, bb_bx, bb_by, bb_bw, bb_h) ? hit_b = bi;
         bi += 1;
       );
     );
@@ -1522,12 +1706,7 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
       ) : m_ch == 18 ? (
         slider(b_sl(hit_b, 5)) = 1 - slider(b_sl(hit_b, 5)); sliderchange(b_sl(hit_b, 5));
       ) : m_ch == 19 ? (
-        slider(b_sl(hit_b, 0)) = get_def_freq(hit_b); slider(b_sl(hit_b, 1)) = 0; slider(b_sl(hit_b, 2)) = 0.71;
-        slider(b_sl(hit_b, 3)) = (hit_b == 0 ? 1 : hit_b == 11 ? 2 : 0);
-        slider(b_sl(hit_b, 4)) = 0; slider(b_sl(hit_b, 5)) = hit_b < 6 ? 1 : 0; slider(b_sl(hit_b, 6)) = 1;
-        slider(b_sl(hit_b, 7)) = 0; slider(b_sl(hit_b, 8)) = -18;
-        slider(b_sl(hit_b, 9)) = 10; slider(b_sl(hit_b, 10)) = 80; slider(b_sl(hit_b, 11)) = 0;
-        rsi = 0; loop(12, sliderchange(b_sl(hit_b, rsi)); rsi += 1;);
+        reset_band_sliders(hit_b);
       );
       m_ch > 0 ? cache_block_params();
     );
@@ -1550,7 +1729,7 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
   in_rect(mouse_x, mouse_y, k3_x3 - 24*sc, k3_row2_y + k3_r + 1*sc, 48*sc, 14*sc) ? ( edit_target = 8; #edit_buf = ""; ) :
   in_rect(mouse_x, mouse_y, gx - 8 * sc, gy - 8 * sc, gw + 16 * sc, gh + 16 * sc) ? (
     hit_b = -1; best_d = 14 * sc; bi = 0;
-    loop(NUM_BANDS,
+    loop(g_num_bands,
       nx = freq_to_x(slider(b_sl(bi, 0)), gx, gw);
       b_ty = floor(slider(b_sl(bi, 3)) + 0.5);
       ny = (b_ty >= 3) ? db_to_y(0, gy, gh) : db_to_y(slider(b_sl(bi, 1)), gy, gh);
@@ -1570,9 +1749,11 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
       );
       last_click_target = 100 + hit_b;
     ) : (is_dbl && last_click_target == 99) ? (
-      // Double-click empty graph: enable first inactive band at cursor position
+      // Double-click empty graph: enable first inactive band at cursor position;
+      // if none exists within the band count, add a new band (below the limit) and enable it
       nb = -1; bi = 0;
-      loop(NUM_BANDS, (nb < 0 && slider(b_sl(bi, 5)) < 0.5) ? nb = bi; bi += 1;);
+      loop(g_num_bands, (nb < 0 && slider(b_sl(bi, 5)) < 0.5) ? nb = bi; bi += 1;);
+      nb < 0 && g_num_bands < MAX_BANDS ? ( add_band(); nb = sel_band; );
       nb >= 0 ? (
         sel_band = nb;
         nt = max(0, min(1, (mouse_x - gx) / gw));
@@ -1591,9 +1772,14 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
     !handled && in_rect(mouse_x, mouse_y, ap_frz_x, ap_y, 46 * sc, ap_h) ? ( spec_freeze = 1 - spec_freeze; handled = 1; );
     !handled && in_rect(mouse_x, mouse_y, ap_tlt_x, ap_y, 52 * sc, ap_h) ? ( spec_tilt_mode = (spec_tilt_mode + 1) % 3; handled = 1; );
     bi = 0;
-    loop(NUM_BANDS,
-      bx = c1x + (bi % 4) * (col_w / 4.0); by = ctrl_y + 29 * sc + floor(bi / 4) * 22 * sc; bw = (col_w / 4.0) - 3 * sc;
-      in_rect(mouse_x, mouse_y, bx, by, bw, 18 * sc) ? (sel_band = bi; handled = 1;);
+    loop(g_num_bands + 2,
+      band_btn_pos(bi);
+      in_rect(mouse_x, mouse_y, bb_bx, bb_by, bb_bw, bb_h) ? (
+        bi < g_num_bands ? (sel_band = bi;) :
+        bi == g_num_bands ? (g_num_bands < MAX_BANDS ? add_band();) :
+        (g_num_bands > 1 ? delete_band(););
+        handled = 1;
+      );
       bi += 1;
     );
     !handled && in_rect(mouse_x, mouse_y, c1x, act_y, half_w, 20 * sc) ? (
@@ -1684,12 +1870,7 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
       slider147 = 1 - slider147; sliderchange(147); handled = 1;
     );
     !handled && in_rect(mouse_x, mouse_y, c3x + btn_w + 6 * sc, btn_y, btn_w, 20 * sc) ? (
-      slider(b_sl(sel_band, 0)) = get_def_freq(sel_band); slider(b_sl(sel_band, 1)) = 0; slider(b_sl(sel_band, 2)) = 0.71;
-      slider(b_sl(sel_band, 3)) = (sel_band == 0 ? 1 : sel_band == 11 ? 2 : 0);
-      slider(b_sl(sel_band, 4)) = 0; slider(b_sl(sel_band, 5)) = sel_band < 6 ? 1 : 0; slider(b_sl(sel_band, 6)) = 1;
-      slider(b_sl(sel_band, 7)) = 0; slider(b_sl(sel_band, 8)) = -18;
-      slider(b_sl(sel_band, 9)) = 10; slider(b_sl(sel_band, 10)) = 80; slider(b_sl(sel_band, 11)) = 0;
-      rsi = 0; loop(12, sliderchange(b_sl(sel_band, rsi)); rsi += 1;);
+      reset_band_sliders(sel_band);
       handled = 1;
     );
   );
@@ -1745,7 +1926,7 @@ mouse_wheel != 0 ? (
   in_rect(mouse_x, mouse_y, gx, gy, gw, gh) || sqrt((mouse_x - k2_x1)^2 + (mouse_y - k_row2_y)^2) <= k_r + 5 * sc ? (
     in_rect(mouse_x, mouse_y, gx, gy, gw, gh) ? (
       wh_b = -1; best_wd = 14 * sc; bi = 0;
-      loop(NUM_BANDS,
+      loop(g_num_bands,
         wnx = freq_to_x(slider(b_sl(bi, 0)), gx, gw);
         wb_ty = floor(slider(b_sl(bi, 3)) + 0.5);
         wny = (wb_ty >= 3) ? db_to_y(0, gy, gh) : db_to_y(slider(b_sl(bi, 1)), gy, gh);

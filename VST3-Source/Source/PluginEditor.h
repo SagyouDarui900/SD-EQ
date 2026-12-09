@@ -29,6 +29,7 @@ private:
     sd::ui::EQGraphComponent eqGraph;
 
     int selectedBand = 0;
+    int layoutNumBands = -1;
     int silentFrames = 0, idleCounter = 0;
     int tiltMode = 1;
     float meterPeakL = 0.0f, meterPeakR = 0.0f;
@@ -37,6 +38,7 @@ private:
     juce::TextButton abBtn { "A" }, charBtn { "CLN" }, preBtn { "PRE" }, frzBtn { "FRZ" }, tiltBtn { "+4.5dB" };
 
     std::array<juce::TextButton, SDEQProcessor::kNumBands> bandBtns;
+    juce::TextButton plusBtn { "+" }, minusBtn { "-" };
     juce::TextButton activeBtn { "ON" }, slopeBtn { "12dB" };
     std::array<juce::TextButton, 8> typeBtns;
 

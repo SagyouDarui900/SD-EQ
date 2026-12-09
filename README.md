@@ -1,10 +1,10 @@
 # SD-EQ
 
-12-Band Zero-Latency Parametric & Dynamic Equalizer for **REAPER (JSFX)** and **VST3 (JUCE 8 / C++20)**.
+Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer for **REAPER (JSFX)** and **VST3 (JUCE 8 / C++20)**. Bands are added as needed, ReaEQ-style: **up to 20 bands in JSFX, up to 24 bands in VST3**, starting from **6 bands**.
 
 ## Features
 
-- **12 Independent Bands**: Frequency (`20 Hz` – Nyquist-safe clamped), Gain (`±24 dB`), Q (`0.15` – `12.0`), Bypass/Enable, and Band Solo.
+- **Dynamic Band Count**: Up to 20 bands (JSFX) / 24 bands (VST3), starting from 6 bands. Frequency (`20 Hz` – Nyquist-safe clamped), Gain (`±24 dB`), Q (`0.15` – `12.0`), Bypass/Enable, and Band Solo.
 - **8 Filter Types**: `BELL`, `LSHF` (Low Shelf), `HSHF` (High Shelf), `HPF` (High Pass), `LPF` (Low Pass), `NTCH` (Notch), `BPF` (Band Pass), `APF` (All Pass).
 - **Selectable Slopes**: `6 / 12 / 24 / 48 dB/oct` (JSFX) and `6 / 12 / 18 / 24 / 36 / 48 dB/oct` (VST3) for HPF and LPF.
 - **TPT SVF DSP with Decramping**: Zavalishin trapezoidal State Variable Filter topology with `sin(ω0)/ω0` Q decramping near Nyquist, ~5 ms parameter smoothing, and **zero latency**.
@@ -36,8 +36,9 @@ SD-EQ/
 2. *(Optional)* To import the factory presets, open `SD-EQ` in REAPER, click the `+` button next to the preset dropdown, select **Import preset library (.rpl)...**, and load `JSFX/SD-EQ.jsfx.rpl`.
 3. **External Sidechain**: Route another track's send to channels `3/4` on the track running `SD-EQ`.
 4. **Quick Controls**:
-   - **Double-click** an empty area on the graph to activate the next inactive band as a `BELL` filter.
-   - **Right-click** any graph node, `B1–B12` button, or `MODE` button to quickly switch Stereo/M-S mode, Filter Type, or Slope.
+   - **Double-click** an empty area on the graph to activate the next inactive band as a `BELL` filter. If no inactive band exists, a new band is added instead (up to 20 bands).
+   - Click the **`+`** / **`−`** buttons after the band buttons to add a band or remove the selected band.
+   - **Right-click** any graph node, `B1–B20` button, or `MODE` button to quickly switch Stereo/M-S mode, Filter Type, or Slope.
    - **Mouse wheel** on a graph node adjusts `Q`.
 
 ### 2. VST3 Build (Windows / Visual Studio 2022)

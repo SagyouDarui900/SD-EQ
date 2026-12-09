@@ -25,7 +25,7 @@ public:
         specPostDisp.fill(-72.0f);
     }
 
-    void setSelectedBand(int b) noexcept { selectedBand = std::clamp(b, 0, SDEQProcessor::kNumBands - 1); }
+    void setSelectedBand(int b) noexcept { selectedBand = std::clamp(b, 0, processor.getNumBands() - 1); }
     int getSelectedBand() const noexcept { return selectedBand; }
 
     void setShowPre(bool v) noexcept { showPre = v; }
@@ -68,9 +68,10 @@ public:
         // 1. Evaluate EQ Curve
         const float scaleMul = processor.apvts.getRawParameterValue("scale")->load() * 0.01f;
         const bool bypassed = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
+        const int numBands = processor.getNumBands();
         bool hasMS = false;
         std::array<sd::dsp::BandParams, SDEQProcessor::kNumBands> bps;
-        for (int b = 0; b < SDEQProcessor::kNumBands; ++b)
+        for (int b = 0; b < numBands; ++b)
         {
             bps[static_cast<size_t>(b)] = processor.getBandParamsSnapshot(b);
             if (bps[static_cast<size_t>(b)].active && bps[static_cast<size_t>(b)].stereo != sd::dsp::StereoMode::Stereo)
@@ -83,7 +84,7 @@ public:
             const float tn = static_cast<float>(pt) / kPts;
             const float fEv = 20.0f * std::exp(std::log(1000.0f) * tn);
             float m1 = 1.0f, m2 = 1.0f, msel = 1.0f;
-            for (int b = 0; b < SDEQProcessor::kNumBands; ++b)
+            for (int b = 0; b < numBands; ++b)
             {
                 const auto& bp = bps[static_cast<size_t>(b)];
                 if (!bp.active && b != selectedBand) continue;
@@ -219,8 +220,8 @@ public:
         }
         strokeArr(py1, bypassed ? palette.borderLine : palette.mainAccent, 2.0f);
 
-        // 6. 12 Hexagonal Band Nodes
-        for (int b = 0; b < SDEQProcessor::kNumBands; ++b)
+        // 6. Band Nodes
+        for (int b = 0; b < numBands; ++b)
         {
             const auto& bp = bps[static_cast<size_t>(b)];
             const float nx = freqToX(bp.freqHz, gx, gw);
@@ -317,20 +318,28 @@ public:
         }
         else if (e.getNumberOfClicks() >= 2)
         {
-            for (int b = 0; b < SDEQProcessor::kNumBands; ++b)
+            // Double-click empty graph: enable first inactive band at cursor position;
+            // if none exists within the band count, add a new band (below the limit) and enable it
+            int target = -1;
+            for (int b = 0; b < processor.getNumBands(); ++b)
             {
-                if (!processor.getBandParamsSnapshot(b).active)
-                {
-                    const float nt = std::clamp((e.position.x - gx) / gw, 0.0f, 1.0f);
-                    const float nf = 20.0f * std::exp(std::log(1000.0f) * nt);
-                    const float ng = std::clamp((0.5f - (e.position.y - gy) / gh) * 36.0f, -18.0f, 18.0f);
-                    setBandParam(b, "freq", nf);
-                    setBandParam(b, "gain", ng);
-                    setBandParam(b, "type", 0.0f);
-                    setBandParam(b, "active", 1.0f);
-                    selectBand(b);
-                    break;
-                }
+                if (!processor.getBandParamsSnapshot(b).active) { target = b; break; }
+            }
+            if (target < 0 && processor.getNumBands() < SDEQProcessor::kNumBands)
+            {
+                processor.addBand();
+                target = processor.getNumBands() - 1;
+            }
+            if (target >= 0)
+            {
+                const float nt = std::clamp((e.position.x - gx) / gw, 0.0f, 1.0f);
+                const float nf = 20.0f * std::exp(std::log(1000.0f) * nt);
+                const float ng = std::clamp((0.5f - (e.position.y - gy) / gh) * 36.0f, -18.0f, 18.0f);
+                setBandParam(target, "freq", nf);
+                setBandParam(target, "gain", ng);
+                setBandParam(target, "type", 0.0f);
+                setBandParam(target, "active", 1.0f);
+                selectBand(target);
             }
         }
     }
@@ -411,7 +420,7 @@ private:
         int best = -1;
         float bestD = maxDist;
         const float ly0 = dbToY(0.0f, gy, gh);
-        for (int b = 0; b < SDEQProcessor::kNumBands; ++b)
+        for (int b = 0; b < processor.getNumBands(); ++b)
         {
             const auto bp = processor.getBandParamsSnapshot(b);
             const float nx = freqToX(bp.freqHz, gx, gw);
@@ -452,9 +461,9 @@ private:
             else if (res == 31)
             {
                 static const float defF[12] = { 30,60,120,250,500,1000,2000,3500,5000,8000,12000,16000 };
-                setBandParam(b, "freq", defF[b]); setBandParam(b, "gain", 0.0f); setBandParam(b, "q", 0.71f);
+                setBandParam(b, "freq", b < 12 ? defF[b] : 1000.0f); setBandParam(b, "gain", 0.0f); setBandParam(b, "q", 0.71f);
                 setBandParam(b, "type", b == 0 ? 1.0f : b == 11 ? 2.0f : 0.0f);
-                setBandParam(b, "stereo", 0.0f); setBandParam(b, "active", b < 6 ? 1.0f : 0.0f);
+                setBandParam(b, "stereo", 0.0f); setBandParam(b, "active", (b < 6 || b >= 12) ? 1.0f : 0.0f);
                 setBandParam(b, "slope", 1.0f); setBandParam(b, "dyn_rng", 0.0f); setBandParam(b, "dyn_thr", -18.0f);
                 setBandParam(b, "dyn_atk", 10.0f); setBandParam(b, "dyn_rel", 80.0f); setBandParam(b, "ext_sc", 0.0f);
                 setBandParam(b, "sc_flt", 0.0f);
