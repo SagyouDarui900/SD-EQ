@@ -1,0 +1,14 @@
+# JUCE dependency & CMake build artifacts
+VST3-Source/JUCE/
+VST3-Source/build/
+build/
+
+# IDE & OS files
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+.DS_Store
+Thumbs.db

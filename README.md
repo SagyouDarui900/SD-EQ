@@ -1,0 +1,60 @@
+# SD-EQ
+
+12-Band Zero-Latency Parametric & Dynamic Equalizer for **REAPER (JSFX)** and **VST3 (JUCE 8 / C++20)**.
+
+## Features
+
+- **12 Independent Bands**: Frequency (`20 Hz` – Nyquist-safe clamped), Gain (`±24 dB`), Q (`0.15` – `12.0`), Bypass/Enable, and Band Solo.
+- **8 Filter Types**: `BELL`, `LSHF` (Low Shelf), `HSHF` (High Shelf), `HPF` (High Pass), `LPF` (Low Pass), `NTCH` (Notch), `BPF` (Band Pass), `APF` (All Pass).
+- **Selectable Slopes**: `6 / 12 / 24 / 48 dB/oct` (JSFX) and `6 / 12 / 18 / 24 / 36 / 48 dB/oct` (VST3) for HPF and LPF.
+- **TPT SVF DSP with Decramping**: Zavalishin trapezoidal State Variable Filter topology with `sin(ω0)/ω0` Q decramping near Nyquist, ~5 ms parameter smoothing, and **zero latency**.
+- **Per-Band Dynamic EQ**: Threshold, Range, Attack, Release, Internal / External Sidechain (`ch 3/4`), and Sidechain Pre-Filters (`Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz` in VST3).
+- **Stereo / M-S Processing**: Independent `Stereo`, `Mid`, `Side`, `Left`, and `Right` routing per band.
+- **Real-Time Analyzer & Metering**: Pre/Post FFT spectrum with Cut/Boost delta fills, `FRZ` (Freeze), selectable Tilt (`+4.5 dB`, `+3.0 dB`, `0 dB`), Envelope Scope, and `L/R` / `dM/dS` meters.
+- **Global Controls**: Output Gain, Gain Scale, Auto Gain, Bypass, Character Mode (`CLN` / `SBT` / `WRM` in VST3), A/B Compare (VST3), and 13 Factory Presets.
+
+## Repository Structure
+
+```text
+SD-EQ/
+├── JSFX/
+│   ├── SD-EQ.jsfx          # REAPER JSFX plugin
+│   └── SD-EQ.jsfx.rpl      # REAPER preset library (13 factory presets)
+├── VST3-Source/
+│   ├── CMakeLists.txt      # CMake configuration (VST3 target)
+│   ├── Source/             # C++20 DSP & JUCE UI source files
+│   └── Resources/Fonts/    # Bundled SIL OFL 1.1 fonts (Audiowide, Share Tech Mono)
+├── LICENSE                 # MIT License
+└── README.md
+```
+
+## Installation & Usage
+
+### 1. REAPER JSFX
+
+1. Copy `JSFX/SD-EQ.jsfx` into your REAPER `Effects` folder (e.g. `%APPDATA%\REAPER\Effects\SD-Series\SD-EQ.jsfx` on Windows).
+2. *(Optional)* To import the factory presets, open `SD-EQ` in REAPER, click the `+` button next to the preset dropdown, select **Import preset library (.rpl)...**, and load `JSFX/SD-EQ.jsfx.rpl`.
+3. **External Sidechain**: Route another track's send to channels `3/4` on the track running `SD-EQ`.
+4. **Quick Controls**:
+   - **Double-click** an empty area on the graph to activate the next inactive band as a `BELL` filter.
+   - **Right-click** any graph node, `B1–B12` button, or `MODE` button to quickly switch Stereo/M-S mode, Filter Type, or Slope.
+   - **Mouse wheel** on a graph node adjusts `Q`.
+
+### 2. VST3 Build (Windows / Visual Studio 2022)
+
+See [`VST3-Source/README.md`](VST3-Source/README.md) for full build instructions.
+
+```powershell
+cd VST3-Source
+git clone --depth 1 https://github.com/juce-framework/JUCE.git JUCE
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release -- /nr:false /m:1
+```
+
+When `COPY_PLUGIN_AFTER_BUILD` is enabled (default), the built `SD-EQ.vst3` is automatically copied to `C:\Program Files\Common Files\VST3\`.
+
+## License
+
+- **Code**: [MIT License](LICENSE)
+- **Bundled Fonts**: `Audiowide` and `Share Tech Mono` are licensed under the **SIL Open Font License 1.1** (see `VST3-Source/Resources/Fonts/`).
+- **JUCE 8** (required separately to build VST3): Subject to JUCE's licensing terms.
