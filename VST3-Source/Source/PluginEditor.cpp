@@ -3,6 +3,60 @@
 
 namespace
 {
+// One layout source for paint() and resized(): all positions are virtual
+// coordinates on an 860x515 canvas, scaled by sc and shifted by ox/oy.
+// The canvas matches the window size, so ox/oy are 0 at the default size.
+struct Layout
+{
+    float sc = 1.0f, ox = 0.0f, oy = 0.0f;
+    float sidebarW = 164.0f, mainX = 164.0f, mainW = 696.0f;
+    float c1x = 178.0f, c2x = 403.0f, c3x = 628.0f, colW = 218.0f;
+    float headerY = 6.0f, headerH = 16.0f;
+    float graphX = 178.0f, graphY = 28.0f, graphW = 536.0f, graphH = 232.0f;
+    float meterX = 728.0f, meterW = 118.0f;
+    float dividerY = 268.0f, colHeaderY = 276.0f, colHeaderH = 19.0f, controlsTop = 300.0f;
+    float knobTopY = 342.0f, knobBotY = 404.0f;
+    float bottomBtnY = 480.0f;
+    float kr2 = 22.0f, kr3 = 17.5f;
+};
+
+Layout computeLayout(int width, int height)
+{
+    Layout l;
+    l.sc = std::min(width / 860.0f, height / 515.0f);
+    l.ox = (width - 860.0f * l.sc) * 0.5f;
+    l.oy = (height - 515.0f * l.sc) * 0.5f;
+    l.sidebarW *= l.sc; l.mainX = l.ox + l.sidebarW; l.mainW *= l.sc;
+    l.c1x = l.mainX + 14.0f * l.sc;
+    l.colW *= l.sc;
+    l.c2x = l.c1x + l.colW + 7.0f * l.sc;
+    l.c3x = l.c2x + l.colW + 7.0f * l.sc;
+    l.headerY = l.oy + 6.0f * l.sc; l.headerH *= l.sc;
+    l.graphX = l.c1x; l.graphY = l.oy + 28.0f * l.sc; l.graphW *= l.sc; l.graphH *= l.sc;
+    l.meterX = l.graphX + l.graphW + 14.0f * l.sc; l.meterW *= l.sc;
+    l.dividerY = l.oy + 268.0f * l.sc;
+    l.colHeaderY = l.oy + 276.0f * l.sc; l.colHeaderH *= l.sc;
+    l.controlsTop = l.oy + 300.0f * l.sc;
+    l.knobTopY = l.oy + 342.0f * l.sc;
+    l.knobBotY = l.oy + 404.0f * l.sc;
+    l.bottomBtnY = l.oy + 480.0f * l.sc;
+    l.kr2 *= l.sc; l.kr3 *= l.sc;
+    return l;
+}
+
+// Chamfered rectangle: top-right corner cut at 45 degrees (Y2K header shape).
+void drawChamferedRect(juce::Graphics& g, float x, float y, float w, float h, float ch)
+{
+    juce::Path p;
+    p.startNewSubPath(x, y);
+    p.lineTo(x + w - ch, y);
+    p.lineTo(x + w, y + ch);
+    p.lineTo(x + w, y + h);
+    p.lineTo(x, y + h);
+    p.closeSubPath();
+    g.fillPath(p);
+}
+
 void initRotary(juce::Slider& s, juce::Component& parent)
 {
     s.setSliderStyle(juce::Slider::RotaryVerticalDrag);
@@ -72,7 +126,7 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     tiltBtn.onClick = [this]()
     {
         tiltMode = (tiltMode + 1) % 3;
-        tiltBtn.setButtonText(tiltMode == 1 ? "+4.5dB" : tiltMode == 2 ? "+3.0dB" : "0dB");
+        tiltBtn.setButtonText(tiltMode == 1 ? "+4.5 dB" : tiltMode == 2 ? "+3.0 dB" : "0 dB");
         tiltBtn.setToggleState(tiltMode > 0, juce::dontSendNotification);
         eqGraph.setTiltMode(tiltMode);
         eqGraph.repaint();
@@ -180,18 +234,7 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     initCapBtn(resetBtn, *this, true, false);
     resetBtn.onClick = [this]()
     {
-        static const float defF[12] = { 30,60,120,250,500,1000,2000,3500,5000,8000,12000,16000 };
-        auto setP = [&](const juce::String& suf, float val)
-        {
-            if (auto* param = processor.apvts.getParameter("b" + juce::String(selectedBand + 1) + "_" + suf))
-                param->setValueNotifyingHost(param->convertTo0to1(val));
-        };
-        setP("freq", selectedBand < 12 ? defF[selectedBand] : 1000.0f); setP("gain", 0.0f); setP("q", 0.71f);
-        setP("type", selectedBand == 0 ? 1.0f : selectedBand == 11 ? 2.0f : 0.0f);
-        setP("stereo", 0.0f); setP("active", (selectedBand < 6 || selectedBand >= 12) ? 1.0f : 0.0f);
-        setP("slope", 1.0f); setP("dyn_rng", 0.0f); setP("dyn_thr", -18.0f);
-        setP("dyn_atk", 10.0f); setP("dyn_rel", 80.0f); setP("ext_sc", 0.0f);
-        setP("sc_flt", 0.0f);
+        processor.resetBand(selectedBand);
         updateControlStates();
     };
 
@@ -269,7 +312,7 @@ void SDEQEditor::updateControlStates()
     const int ty = static_cast<int>(bp.type);
     const bool slpAvail = (ty == 3 || ty == 4 || ty == 6);
     slopeBtn.setEnabled(slpAvail);
-    static const char* slNames[6] = { "6dB", "12dB", "24dB", "48dB", "18dB", "36dB" };
+    static const char* slNames[6] = { "6 dB", "12 dB", "24 dB", "48 dB", "18 dB", "36 dB" };
     slopeBtn.setButtonText(slNames[std::clamp(static_cast<int>(bp.slope), 0, 5)]);
     slopeBtn.setToggleState(slpAvail && static_cast<int>(bp.slope) > 0, juce::dontSendNotification);
 
@@ -296,7 +339,7 @@ void SDEQEditor::updateControlStates()
     charBtn.setToggleState(cm > 0, juce::dontSendNotification);
     const bool agOn = processor.apvts.getRawParameterValue("auto_gain")->load() > 0.5f;
     const float agDb = processor.autoGainDb.load(std::memory_order_relaxed);
-    autoBtn.setButtonText(agOn ? ("AG " + juce::String(agDb >= 0 ? "+" : "") + juce::String(agDb, 1)) : "AUTO: OFF");
+    autoBtn.setButtonText(agOn ? ("AG " + juce::String(agDb >= 0 ? "+" : "") + juce::String(agDb, 1) + " dB") : "AUTO: OFF");
     const bool bypOn = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
     bypassBtn.setButtonText(bypOn ? "BYPASSED" : "BYPASS");
 }
@@ -378,44 +421,56 @@ void SDEQEditor::mouseDown(const juce::MouseEvent& e)
 void SDEQEditor::paint(juce::Graphics& g)
 {
     const auto& pal = lnf.palette();
-    const float sc = std::min(getWidth() / 760.0f, getHeight() / 475.0f);
-    const float ox = (getWidth() - 760.0f * sc) * 0.5f;
-    const float oy = (getHeight() - 475.0f * sc) * 0.5f;
-    const float sbW = 164.0f * sc, mainX = ox + sbW, mainW = (760.0f - 164.0f) * sc;
-    const float ctrlY = oy + 240.0f * sc;
-    const float colW = (mainW - 42.0f * sc) / 3.0f;
-    const float c1x = mainX + 14.0f * sc, c2x = c1x + colW + 7.0f * sc, c3x = c2x + colW + 7.0f * sc;
+    const Layout L = computeLayout(getWidth(), getHeight());
+    const float sc = L.sc;
+    const float ox = L.ox, oy = L.oy;
+    const float sbW = L.sidebarW, mainX = L.mainX, mainW = L.mainW;
+    const float colW = L.colW;
+    const float c1x = L.c1x, c2x = L.c2x, c3x = L.c3x;
 
     g.fillAll(pal.baseBg);
 
     // Left Orange Sidebar
     g.setColour(pal.sidebarBg);
-    g.fillRect(ox, oy, sbW, 475.0f * sc);
-    g.setColour(pal.baseBg);
-    g.fillRect(mainX - 2.0f * sc, oy, 2.0f * sc, 475.0f * sc);
+    g.fillRect(ox, oy, sbW, 515.0f * sc);
+    // Sidebar boundary: a textMain line with a mainAccent via at each end.
+    g.setColour(pal.textMain);
+    g.fillRect(mainX - 2.0f * sc, oy, 2.0f * sc, 515.0f * sc);
+    g.setColour(pal.mainAccent);
+    g.fillEllipse(mainX - 2.8f * sc, oy + 2.2f * sc, 3.6f * sc, 3.6f * sc);
+    g.fillEllipse(mainX - 2.8f * sc, oy + 509.2f * sc, 3.6f * sc, 3.6f * sc);
 
-    // Honeycomb + PCB Circuit Motif (matches JSFX Y2K sidebar decorations)
-    g.setColour(pal.subDecor);
-    g.drawLine(ox + 28 * sc, oy + 236 * sc, ox + 28 * sc, oy + 298 * sc, 1.2f);
-    g.drawLine(ox + 28 * sc, oy + 298 * sc, ox + 40 * sc, oy + 310 * sc, 1.2f);
-    g.fillEllipse(ox + 26 * sc, oy + 234 * sc, 4 * sc, 4 * sc);
-
-    g.setColour(pal.textInverted); sd::ui::drawHexagon(g, ox + 28 * sc, oy + 322 * sc, 13 * sc, true);
-    g.setColour(pal.subDecor);     sd::ui::drawHexagon(g, ox + 50 * sc, oy + 335 * sc, 10 * sc, false, 1.2f);
-    g.setColour(pal.subDecor);     sd::ui::drawHexagon(g, ox + 34 * sc, oy + 352 * sc, 15 * sc, false, 1.2f);
-    g.setColour(pal.subDecor);     sd::ui::drawHexagon(g, ox + 68 * sc, oy + 354 * sc, 9 * sc, true);
-    g.setColour(pal.textInverted); sd::ui::drawHexagon(g, ox + 52 * sc, oy + 372 * sc, 8 * sc, false, 1.0f);
-
-    g.setColour(pal.subDecor);
-    g.drawLine(ox + 95 * sc, oy + 388 * sc, ox + 125 * sc, oy + 388 * sc, 1.2f);
-    g.drawLine(ox + 125 * sc, oy + 388 * sc, ox + 145 * sc, oy + 368 * sc, 1.2f);
-    g.drawLine(ox + 95 * sc, oy + 394 * sc, ox + 128 * sc, oy + 394 * sc, 1.2f);
-    g.drawLine(ox + 128 * sc, oy + 394 * sc, ox + 148 * sc, oy + 374 * sc, 1.2f);
-    for (int i = 0; i < 4; ++i)
+    // Honeycomb field on a 60-degree grid between the status pill (ends 234)
+    // and the SD-AUDIO label (448). Pointy-top hexagons: horizontal spacing
+    // sqrt(3)*r, vertical spacing 1.5*r, even rows shifted by half a step.
     {
-        g.setColour(i % 2 == 0 ? pal.textInverted : pal.subDecor);
-        g.drawEllipse(ox + 144 * sc, oy + (306 + i * 10) * sc, 4.2f * sc, 4.2f * sc, 1.1f);
+        const float hexR = 10.0f * sc;
+        const float hexDx = std::sqrt(3.0f) * hexR;
+        const float hexDy = 1.5f * hexR;
+        const float hexA = juce::MathConstants<float>::pi / 6.0f;
+        int row = 0;
+        for (float cy = oy + 249.0f * sc; cy <= oy + 438.0f * sc; cy += hexDy, ++row)
+        {
+            const float xOff = (row % 2 == 0) ? 0.0f : hexDx * 0.5f;
+            int col = 0;
+            for (float cx = ox + 24.0f * sc + xOff; cx <= ox + 141.0f * sc; cx += hexDx, ++col)
+            {
+                const bool filledCell = (row == 6 && col == 3);
+                g.setColour(filledCell ? pal.textInverted : pal.subDecor);
+                sd::ui::drawHexagon(g, cx, cy, hexR, filledCell, 1.2f * sc, hexA);
+            }
+        }
     }
+
+    // Short PCB trace below the SD-AUDIO label (outside the honeycomb zone):
+    // horizontal, then 45 degrees, ending in a via.
+    g.setColour(pal.subDecor);
+    g.drawLine(ox + 14 * sc, oy + 490 * sc, ox + 40 * sc, oy + 490 * sc, 1.2f * sc);
+    g.drawLine(ox + 40 * sc, oy + 490 * sc, ox + 46 * sc, oy + 484 * sc, 1.2f * sc);
+    g.fillEllipse(ox + 44.2f * sc, oy + 482.2f * sc, 3.6f * sc, 3.6f * sc);
+    g.drawLine(ox + 100 * sc, oy + 490 * sc, ox + 130 * sc, oy + 490 * sc, 1.2f * sc);
+    g.drawLine(ox + 130 * sc, oy + 490 * sc, ox + 136 * sc, oy + 484 * sc, 1.2f * sc);
+    g.fillEllipse(ox + 134.2f * sc, oy + 482.2f * sc, 3.6f * sc, 3.6f * sc);
 
     // Sidebar Text & Monitors
     const auto bp = processor.getBandParamsSnapshot(selectedBand);
@@ -431,19 +486,19 @@ void SDEQEditor::paint(juce::Graphics& g)
     g.setFont(lnf.monoFont(10.5f * sc));
     g.drawText(juce::String(processor.getNumBands()) + "-BAND // DECRAMPED", juce::Rectangle<float>(ox + 18 * sc, oy + 52 * sc, 128 * sc, 14 * sc), juce::Justification::left);
 
-    g.setFont(lnf.displayFont(10.5f * sc));
+    g.setFont(lnf.monoFont(10.5f * sc));
     g.drawText("BAND " + juce::String(selectedBand + 1) + " FREQ", juce::Rectangle<float>(ox + 14 * sc, oy + 78 * sc, 136 * sc, 14 * sc), juce::Justification::left);
     g.setFont(lnf.displayFont(18.0f * sc));
     const juce::String fTxt = bp.freqHz >= 1000.0f ? juce::String(bp.freqHz * 0.001f, 2) + " kHz" : juce::String(std::round(bp.freqHz), 0) + " Hz";
     g.drawText(fTxt, juce::Rectangle<float>(ox + 14 * sc, oy + 92 * sc, 136 * sc, 22 * sc), juce::Justification::left);
 
-    g.setFont(lnf.displayFont(10.5f * sc));
+    g.setFont(lnf.monoFont(10.5f * sc));
     g.drawText("BAND GAIN", juce::Rectangle<float>(ox + 14 * sc, oy + 122 * sc, 136 * sc, 14 * sc), juce::Justification::left);
     g.setFont(lnf.displayFont(18.0f * sc));
     g.drawText((bp.gainDb >= 0 ? "+" : "") + juce::String(bp.gainDb, 1) + " dB", juce::Rectangle<float>(ox + 14 * sc, oy + 136 * sc, 136 * sc, 22 * sc), juce::Justification::left);
 
     const float dl = processor.getBandLiveDynGainDb(selectedBand);
-    g.setFont(lnf.displayFont(10.5f * sc));
+    g.setFont(lnf.monoFont(10.5f * sc));
     g.drawText("DYN LIVE GR", juce::Rectangle<float>(ox + 14 * sc, oy + 166 * sc, 136 * sc, 14 * sc), juce::Justification::left);
     g.setFont(lnf.displayFont(18.0f * sc));
     g.drawText((dl >= 0 ? "+" : "") + juce::String(dl, 1) + " dB", juce::Rectangle<float>(ox + 14 * sc, oy + 180 * sc, 136 * sc, 22 * sc), juce::Justification::left);
@@ -465,20 +520,23 @@ void SDEQEditor::paint(juce::Graphics& g)
     g.drawText("SD-AUDIO", juce::Rectangle<float>(ox + 14 * sc, oy + 448 * sc, 136 * sc, 14 * sc), juce::Justification::left);
 
     // Top Headers + Graph Corner Target Brackets
-    const float gx = mainX + 14.0f * sc, gy = oy + 28.0f * sc, gw = 436.0f * sc, gh = 198.0f * sc;
-    const float mx = gx + gw + 14.0f * sc, my = gy, mw = 118.0f * sc, mh = gh;
+    const float gx = L.graphX, gy = L.graphY, gw = L.graphW, gh = L.graphH;
+    const float mx = L.meterX, my = gy, mw = L.meterW, mh = gh;
     g.setColour(pal.textMain);
     g.drawLine(gx - 2 * sc, gy + 8 * sc, gx - 2 * sc, gy - 2 * sc, 1.2f); g.drawLine(gx - 2 * sc, gy - 2 * sc, gx + 8 * sc, gy - 2 * sc, 1.2f);
     g.drawLine(gx + gw - 8 * sc, gy - 2 * sc, gx + gw + 2 * sc, gy - 2 * sc, 1.2f); g.drawLine(gx + gw + 2 * sc, gy - 2 * sc, gx + gw + 2 * sc, gy + 8 * sc, 1.2f);
     g.drawLine(gx - 2 * sc, gy + gh - 8 * sc, gx - 2 * sc, gy + gh + 2 * sc, 1.2f); g.drawLine(gx - 2 * sc, gy + gh + 2 * sc, gx + 8 * sc, gy + gh + 2 * sc, 1.2f);
     g.drawLine(gx + gw - 8 * sc, gy + gh + 2 * sc, gx + gw + 2 * sc, gy + gh + 2 * sc, 1.2f); g.drawLine(gx + gw + 2 * sc, gy + gh + 2 * sc, gx + gw + 2 * sc, gy + gh - 8 * sc, 1.2f);
+    // Headers share one chamfered shape; the EQ RESPONSE width follows its text.
+    const juce::Font hdrFont = lnf.displayFont(10.0f * sc);
+    const float eqHdrW = hdrFont.getStringWidthFloat("EQ RESPONSE") + 20.0f * sc;
     g.setColour(pal.textMain);
-    g.fillRoundedRectangle(gx, oy + 6 * sc, 96 * sc, 16 * sc, 8 * sc);
-    g.fillRoundedRectangle(mx, oy + 6 * sc, mw, 16 * sc, 8 * sc);
+    drawChamferedRect(g, gx, L.headerY, eqHdrW, L.headerH, 6.0f * sc);
+    drawChamferedRect(g, mx, L.headerY, mw, L.headerH, 6.0f * sc);
     g.setColour(pal.textInverted);
-    g.setFont(lnf.displayFont(10.0f * sc));
-    g.drawText("EQ RESPONSE", juce::Rectangle<float>(gx + 10 * sc, oy + 6 * sc, 100 * sc, 16 * sc), juce::Justification::left);
-    g.drawText("ENV / METER", juce::Rectangle<float>(mx + 10 * sc, oy + 6 * sc, mw - 12 * sc, 16 * sc), juce::Justification::left);
+    g.setFont(hdrFont);
+    g.drawText("EQ RESPONSE", juce::Rectangle<float>(gx + 10 * sc, L.headerY, eqHdrW - 10 * sc, L.headerH), juce::Justification::left);
+    g.drawText("ENV / METER", juce::Rectangle<float>(mx + 10 * sc, L.headerY, mw - 12 * sc, L.headerH), juce::Justification::left);
 
     // 14-Segment Output Meter
     const float dbL = meterPeakL > 1e-6f ? 20.0f * std::log10(meterPeakL) : -60.0f;
@@ -504,7 +562,19 @@ void SDEQEditor::paint(juce::Graphics& g)
     g.setFont(lnf.monoFont(10.5f * sc));
     g.drawText("L", static_cast<int>(mx + 6 * sc), static_cast<int>(my + mh - 24 * sc), static_cast<int>(14 * sc), static_cast<int>(12 * sc), juce::Justification::centred);
     g.drawText("R", static_cast<int>(mx + 24 * sc), static_cast<int>(my + mh - 24 * sc), static_cast<int>(14 * sc), static_cast<int>(12 * sc), juce::Justification::centred);
-    g.drawText("Q " + juce::String(bp.q, 2), static_cast<int>(mx + 44 * sc), static_cast<int>(my + 8 * sc), static_cast<int>(72 * sc), static_cast<int>(14 * sc), juce::Justification::left);
+    // Meter readouts: label in mono, value in display.
+    auto drawMeterValue = [&](const juce::String& label, const juce::String& value, float y, const juce::Colour& valColour)
+    {
+        const juce::Font labelFont = lnf.monoFont(10.5f * sc);
+        const float lw = labelFont.getStringWidthFloat(label);
+        g.setColour(pal.textMain);
+        g.setFont(labelFont);
+        g.drawText(label, juce::Rectangle<float>(mx + 44 * sc, y, lw + 2 * sc, 14 * sc), juce::Justification::left);
+        g.setColour(valColour);
+        g.setFont(lnf.displayFont(10.5f * sc));
+        g.drawText(value, juce::Rectangle<float>(mx + 44 * sc + lw, y, 72 * sc - lw, 14 * sc), juce::Justification::left);
+    };
+    drawMeterValue("Q ", juce::String(bp.q, 2), my + 8 * sc, pal.textMain);
     static const char* stFull[5] = { "STEREO", "MID", "SIDE", "LEFT", "RIGHT" };
     g.drawText(stFull[std::clamp(static_cast<int>(bp.stereo), 0, 4)], static_cast<int>(mx + 44 * sc), static_cast<int>(my + 22 * sc), static_cast<int>(72 * sc), static_cast<int>(14 * sc), juce::Justification::left);
 
@@ -533,31 +603,40 @@ void SDEQEditor::paint(juce::Graphics& g)
 
     const float dM = processor.deltaMidDb.load(std::memory_order_relaxed);
     const float dS = processor.deltaSideDb.load(std::memory_order_relaxed);
-    g.setColour(pal.mainAccent);
-    g.drawText("dM " + juce::String(dM >= 0 ? "+" : "") + juce::String(dM, 1) + "dB", static_cast<int>(mx + 44 * sc), static_cast<int>(my + mh - 44 * sc), static_cast<int>(72 * sc), static_cast<int>(14 * sc), juce::Justification::left);
-    g.setColour(pal.textMain);
-    g.drawText("dS " + juce::String(dS >= 0 ? "+" : "") + juce::String(dS, 1) + "dB", static_cast<int>(mx + 44 * sc), static_cast<int>(my + mh - 31 * sc), static_cast<int>(72 * sc), static_cast<int>(14 * sc), juce::Justification::left);
+    drawMeterValue("dM ", (dM >= 0 ? "+" : "") + juce::String(dM, 1) + " dB", my + mh - 44 * sc, pal.mainAccent);
+    drawMeterValue("dS ", (dS >= 0 ? "+" : "") + juce::String(dS, 1) + " dB", my + mh - 31 * sc, pal.textMain);
 
-    // PCB Traces connecting Col 1->Col 2 and Col 3 DYN->SC
+    // PCB Traces: 45/90 degree lines with a via at each end.
+    // Col 1 -> Col 2 and Col 2 -> Col 3 bridges stay inside the 7 px column
+    // gaps at the top knob row centre, clear of text and knobs.
+    const float bridgeY = L.knobTopY;
     g.setColour(pal.subDecor);
-    g.drawLine(c1x + colW + 1 * sc, ctrlY + 62 * sc, c2x - 1 * sc, ctrlY + 62 * sc, 1.2f);
-    g.fillEllipse(c1x + colW - 0.8f * sc, ctrlY + 60.2f * sc, 3.6f * sc, 3.6f * sc);
-    g.fillEllipse(c2x - 2.8f * sc,        ctrlY + 60.2f * sc, 3.6f * sc, 3.6f * sc);
+    g.drawLine(c1x + colW, bridgeY, c2x, bridgeY, 1.2f * sc);
+    g.fillEllipse(c1x + colW - 1.8f * sc, bridgeY - 1.8f * sc, 3.6f * sc, 3.6f * sc);
+    g.fillEllipse(c2x - 1.8f * sc, bridgeY - 1.8f * sc, 3.6f * sc, 3.6f * sc);
+    g.drawLine(c2x + colW, bridgeY, c3x, bridgeY, 1.2f * sc);
+    g.fillEllipse(c2x + colW - 1.8f * sc, bridgeY - 1.8f * sc, 3.6f * sc, 3.6f * sc);
+    g.fillEllipse(c3x - 1.8f * sc, bridgeY - 1.8f * sc, 3.6f * sc, 3.6f * sc);
 
-    g.drawLine(c3x + colW * 0.17f, ctrlY + 138 * sc, c3x + colW * 0.17f, ctrlY + 146 * sc, 1.2f);
-    g.drawLine(c3x + colW * 0.17f, ctrlY + 146 * sc, c3x + colW * 0.25f, ctrlY + 154 * sc, 1.2f);
-    g.drawLine(c3x + colW * 0.50f, ctrlY + 138 * sc, c3x + colW * 0.50f, ctrlY + 146 * sc, 1.2f);
-    g.drawLine(c3x + colW * 0.50f, ctrlY + 146 * sc, c3x + colW * 0.42f, ctrlY + 154 * sc, 1.2f);
-    g.fillEllipse(c3x + colW * 0.25f - 1.8f * sc, ctrlY + 152.2f * sc, 3.6f * sc, 3.6f * sc);
-    g.fillEllipse(c3x + colW * 0.42f - 1.8f * sc, ctrlY + 152.2f * sc, 3.6f * sc, 3.6f * sc);
+    // DYN -> SC trace in Col 3: runs through the gaps between the knobs,
+    // starts below the value labels and ends in a via just above the SC/AUTO
+    // buttons. Vertical, then 45 degrees, then a via.
+    const float trX1 = c3x + colW * 0.335f, trX2 = c3x + colW * 0.665f;
+    const float trY0 = oy + 436.0f * sc, trY1 = oy + 441.0f * sc, trY2 = oy + 446.0f * sc;
+    g.drawLine(trX1, trY0, trX1, trY1, 1.2f * sc);
+    g.drawLine(trX1, trY1, trX1 + 5.0f * sc, trY2, 1.2f * sc);
+    g.fillEllipse(trX1 + 5.0f * sc - 1.8f * sc, trY2 - 1.8f * sc, 3.6f * sc, 3.6f * sc);
+    g.drawLine(trX2, trY0, trX2, trY1, 1.2f * sc);
+    g.drawLine(trX2, trY1, trX2 - 5.0f * sc, trY2, 1.2f * sc);
+    g.fillEllipse(trX2 - 5.0f * sc - 1.8f * sc, trY2 - 1.8f * sc, 3.6f * sc, 3.6f * sc);
 
     // Divider & 3 Column Headers
     g.setColour(pal.borderLine);
-    g.fillRect(mainX + 14 * sc, ctrlY - 4 * sc, mainW - 28 * sc, 2 * sc);
-    const float hdrY = ctrlY + 4 * sc, hdrH = 19 * sc;
-    g.setColour(pal.textMain);  g.fillRect(c1x, hdrY, colW, hdrH);
-    g.setColour(pal.mainAccent); g.fillRect(c2x, hdrY, colW, hdrH);
-    g.setColour(pal.textMain);  g.fillRect(c3x, hdrY, colW, hdrH);
+    g.fillRect(mainX + 14 * sc, L.dividerY, mainW - 28 * sc, 2 * sc);
+    const float hdrY = L.colHeaderY, hdrH = L.colHeaderH;
+    g.setColour(pal.textMain);  drawChamferedRect(g, c1x, hdrY, colW, hdrH, 6.0f * sc);
+    g.setColour(pal.mainAccent); drawChamferedRect(g, c2x, hdrY, colW, hdrH, 6.0f * sc);
+    g.setColour(pal.textMain);  drawChamferedRect(g, c3x, hdrY, colW, hdrH, 6.0f * sc);
 
     g.setColour(pal.textInverted);
     g.setFont(lnf.displayFont(10.5f * sc));
@@ -565,13 +644,14 @@ void SDEQEditor::paint(juce::Graphics& g)
     g.drawText("2. BAND SHAPE",   juce::Rectangle<float>(c2x + 8 * sc, hdrY, colW - 8 * sc, hdrH), juce::Justification::left);
     g.drawText("3. DYN / OUTPUT", juce::Rectangle<float>(c3x + 8 * sc, hdrY, colW - 8 * sc, hdrH), juce::Justification::left);
 
-    // Knob Labels & Values
+    // Knob Labels & Values: name in mono, value in display.
     auto drawKnobLabels = [&](const juce::Slider& k, const juce::String& name, const juce::String& val, bool dimmed = false)
     {
         auto b = k.getBounds().toFloat();
         g.setColour(dimmed ? pal.borderLine : pal.textMain);
-        g.setFont(lnf.monoFont(10.5f * sc));
+        g.setFont(lnf.monoFont(10.0f * sc));
         g.drawText(name, juce::Rectangle<float>(b.getX() - 6 * sc, b.getY() - 13 * sc, b.getWidth() + 12 * sc, 13 * sc), juce::Justification::centred);
+        g.setFont(lnf.displayFont(11.5f * sc));
         g.drawText(val,  juce::Rectangle<float>(b.getX() - 6 * sc, b.getBottom(),     b.getWidth() + 12 * sc, 13 * sc), juce::Justification::centred);
     };
 
@@ -579,37 +659,34 @@ void SDEQEditor::paint(juce::Graphics& g)
     drawKnobLabels(gainKnob, "GAIN", (bp.gainDb >= 0 ? "+" : "") + juce::String(bp.gainDb, 1) + " dB", !gainKnob.isEnabled());
     drawKnobLabels(qKnob,    "Q",    juce::String(bp.q, 2) + " Q");
 
-    drawKnobLabels(dynRngKnob, "DYN RNG", (bp.dynRangeDb >= 0 ? "+" : "") + juce::String(bp.dynRangeDb, 1) + "dB");
-    drawKnobLabels(dynThrKnob, "DYN THR", juce::String(bp.dynThreshDb, 0) + "dB");
-    drawKnobLabels(atkKnob,    "ATK",     juce::String(bp.dynAttackMs, 0) + "ms");
-    drawKnobLabels(relKnob,    "REL",     juce::String(bp.dynReleaseMs, 0) + "ms");
+    drawKnobLabels(dynRngKnob, "DYN RNG", (bp.dynRangeDb >= 0 ? "+" : "") + juce::String(bp.dynRangeDb, 1) + " dB");
+    drawKnobLabels(dynThrKnob, "DYN THR", juce::String(bp.dynThreshDb, 0) + " dB");
+    drawKnobLabels(atkKnob,    "ATK",     juce::String(bp.dynAttackMs, 0) + " ms");
+    drawKnobLabels(relKnob,    "REL",     juce::String(bp.dynReleaseMs, 0) + " ms");
     const float outDb = processor.apvts.getRawParameterValue("out_gain")->load();
     const float sclPct = processor.apvts.getRawParameterValue("scale")->load();
-    drawKnobLabels(outKnob,   "OUT",   (outDb >= 0 ? "+" : "") + juce::String(outDb, 1) + "dB");
-    drawKnobLabels(scaleKnob, "SCALE", juce::String(sclPct, 0) + "%");
+    drawKnobLabels(outKnob,   "OUT",   (outDb >= 0 ? "+" : "") + juce::String(outDb, 1) + " dB");
+    drawKnobLabels(scaleKnob, "SCALE", juce::String(sclPct, 0) + " %");
 }
 
 void SDEQEditor::resized()
 {
-    const float sc = std::min(getWidth() / 760.0f, getHeight() / 475.0f);
-    const float ox = (getWidth() - 760.0f * sc) * 0.5f;
-    const float oy = (getHeight() - 475.0f * sc) * 0.5f;
-    const float sbW = 164.0f * sc, mainX = ox + sbW, mainW = (760.0f - 164.0f) * sc;
-    const float ctrlY = oy + 240.0f * sc;
-    const float gx = mainX + 14.0f * sc, gy = oy + 28.0f * sc, gw = 436.0f * sc, gh = 198.0f * sc;
+    const Layout L = computeLayout(getWidth(), getHeight());
+    const float sc = L.sc;
+    const float gx = L.graphX, gy = L.graphY, gw = L.graphW, gh = L.graphH;
 
     eqGraph.setBounds(juce::Rectangle<float>(gx, gy, gw, gh).toNearestInt());
 
-    presetBox.setBounds(juce::Rectangle<float>(gx + 100 * sc, oy + 6 * sc, 110 * sc, 16 * sc).toNearestInt());
-    abBtn.setBounds(juce::Rectangle<float>(gx + 214 * sc, oy + 6 * sc, 28 * sc, 16 * sc).toNearestInt());
-    charBtn.setBounds(juce::Rectangle<float>(gx + 246 * sc, oy + 6 * sc, 38 * sc, 16 * sc).toNearestInt());
+    presetBox.setBounds(juce::Rectangle<float>(gx + 100 * sc, L.headerY, 110 * sc, L.headerH).toNearestInt());
+    abBtn.setBounds(juce::Rectangle<float>(gx + 214 * sc, L.headerY, 28 * sc, L.headerH).toNearestInt());
+    charBtn.setBounds(juce::Rectangle<float>(gx + 246 * sc, L.headerY, 38 * sc, L.headerH).toNearestInt());
     const float apX = gx + gw - 148 * sc;
-    preBtn.setBounds(juce::Rectangle<float>(apX, oy + 6 * sc, 44 * sc, 16 * sc).toNearestInt());
-    frzBtn.setBounds(juce::Rectangle<float>(apX + 48 * sc, oy + 6 * sc, 46 * sc, 16 * sc).toNearestInt());
-    tiltBtn.setBounds(juce::Rectangle<float>(apX + 98 * sc, oy + 6 * sc, 50 * sc, 16 * sc).toNearestInt());
+    preBtn.setBounds(juce::Rectangle<float>(apX, L.headerY, 44 * sc, L.headerH).toNearestInt());
+    frzBtn.setBounds(juce::Rectangle<float>(apX + 48 * sc, L.headerY, 46 * sc, L.headerH).toNearestInt());
+    tiltBtn.setBounds(juce::Rectangle<float>(apX + 98 * sc, L.headerY, 50 * sc, L.headerH).toNearestInt());
 
-    const float colW = (mainW - 42.0f * sc) / 3.0f;
-    const float c1x = mainX + 14.0f * sc, c2x = c1x + colW + 7.0f * sc, c3x = c2x + colW + 7.0f * sc;
+    const float colW = L.colW;
+    const float c1x = L.c1x, c2x = L.c2x, c3x = L.c3x;
 
     // Band buttons: dynamic grid (bands + "+" + "-"); shrinks as the count grows.
     // Columns are capped at 6 so "B24" still fits: at 8 columns a button would
@@ -623,7 +700,7 @@ void SDEQEditor::resized()
     auto bandBtnBounds = [&](int idx)
     {
         const float bx = c1x + static_cast<float>(idx % bbCols) * (colW / static_cast<float>(bbCols));
-        const float by = ctrlY + 29 * sc + static_cast<float>(idx / bbCols) * bbPitch;
+        const float by = L.controlsTop + static_cast<float>(idx / bbCols) * bbPitch;
         return juce::Rectangle<float>(bx, by, bbW, bbH).toNearestInt();
     };
     for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
@@ -631,38 +708,38 @@ void SDEQEditor::resized()
     plusBtn.setBounds(bandBtnBounds(processor.getNumBands()));
     minusBtn.setBounds(bandBtnBounds(processor.getNumBands() + 1));
     const float halfW = (colW - 6 * sc) * 0.5f;
-    activeBtn.setBounds(juce::Rectangle<float>(c1x, ctrlY + 102 * sc, halfW, 20 * sc).toNearestInt());
-    slopeBtn.setBounds(juce::Rectangle<float>(c1x + halfW + 4 * sc, ctrlY + 102 * sc, halfW, 20 * sc).toNearestInt());
+    activeBtn.setBounds(juce::Rectangle<float>(c1x, L.oy + 416 * sc, halfW, 20 * sc).toNearestInt());
+    slopeBtn.setBounds(juce::Rectangle<float>(c1x + halfW + 4 * sc, L.oy + 416 * sc, halfW, 20 * sc).toNearestInt());
 
     for (int i = 0; i < 8; ++i)
     {
         const float tx = c1x + (i % 4) * (colW / 4.0f);
-        const float ty = ctrlY + 138 * sc + static_cast<float>(i / 4) * 28 * sc;
-        typeBtns[static_cast<size_t>(i)].setBounds(juce::Rectangle<float>(tx, ty, colW / 4.0f - 3 * sc, 21 * sc).toNearestInt());
+        const float ty = L.oy + 448 * sc + static_cast<float>(i / 4) * 30 * sc;
+        typeBtns[static_cast<size_t>(i)].setBounds(juce::Rectangle<float>(tx, ty, colW / 4.0f - 3 * sc, 22 * sc).toNearestInt());
     }
 
-    const float kr2 = 22.0f * sc;
-    freqKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, ctrlY + 60 * sc - kr2, kr2 * 2, kr2 * 2).toNearestInt());
-    gainKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.73f - kr2, ctrlY + 60 * sc - kr2, kr2 * 2, kr2 * 2).toNearestInt());
-    qKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, ctrlY + 132 * sc - kr2, kr2 * 2, kr2 * 2).toNearestInt());
-    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.50f, ctrlY + 122 * sc, colW * 0.46f, 20 * sc).toNearestInt());
+    const float kr2 = L.kr2;
+    freqKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, L.knobTopY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
+    gainKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.73f - kr2, L.knobTopY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
+    qKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, L.knobBotY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
+    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.50f, L.oy + 394 * sc, colW * 0.46f, 20 * sc).toNearestInt());
 
-    const float btnY = ctrlY + 194 * sc, c2bw = (colW - 8 * sc) * 0.5f;
+    const float btnY = L.bottomBtnY, c2bw = (colW - 8 * sc) * 0.5f;
     soloBtn.setBounds(juce::Rectangle<float>(c2x + 2 * sc, btnY, c2bw, 20 * sc).toNearestInt());
     zeroBtn.setBounds(juce::Rectangle<float>(c2x + c2bw + 6 * sc, btnY, c2bw, 20 * sc).toNearestInt());
 
-    const float kr3 = 17.5f * sc;
+    const float kr3 = L.kr3;
     const float x3[3] = { c3x + colW * 0.17f, c3x + colW * 0.50f, c3x + colW * 0.83f };
-    dynRngKnob.setBounds(juce::Rectangle<float>(x3[0] - kr3, ctrlY + 54 * sc - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    dynThrKnob.setBounds(juce::Rectangle<float>(x3[1] - kr3, ctrlY + 54 * sc - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    atkKnob.setBounds(juce::Rectangle<float>(x3[2] - kr3, ctrlY + 54 * sc - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    relKnob.setBounds(juce::Rectangle<float>(x3[0] - kr3, ctrlY + 116 * sc - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    outKnob.setBounds(juce::Rectangle<float>(x3[1] - kr3, ctrlY + 116 * sc - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    scaleKnob.setBounds(juce::Rectangle<float>(x3[2] - kr3, ctrlY + 116 * sc - kr3, kr3 * 2, kr3 * 2).toNearestInt());
+    dynRngKnob.setBounds(juce::Rectangle<float>(x3[0] - kr3, L.knobTopY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
+    dynThrKnob.setBounds(juce::Rectangle<float>(x3[1] - kr3, L.knobTopY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
+    atkKnob.setBounds(juce::Rectangle<float>(x3[2] - kr3, L.knobTopY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
+    relKnob.setBounds(juce::Rectangle<float>(x3[0] - kr3, L.knobBotY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
+    outKnob.setBounds(juce::Rectangle<float>(x3[1] - kr3, L.knobBotY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
+    scaleKnob.setBounds(juce::Rectangle<float>(x3[2] - kr3, L.knobBotY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
 
     const float btnW = (colW - 8 * sc) * 0.5f;
-    scBtn.setBounds(juce::Rectangle<float>(c3x + 2 * sc, ctrlY + 162 * sc, btnW, 20 * sc).toNearestInt());
-    autoBtn.setBounds(juce::Rectangle<float>(c3x + btnW + 6 * sc, ctrlY + 162 * sc, btnW, 20 * sc).toNearestInt());
+    scBtn.setBounds(juce::Rectangle<float>(c3x + 2 * sc, L.oy + 448 * sc, btnW, 20 * sc).toNearestInt());
+    autoBtn.setBounds(juce::Rectangle<float>(c3x + btnW + 6 * sc, L.oy + 448 * sc, btnW, 20 * sc).toNearestInt());
     bypassBtn.setBounds(juce::Rectangle<float>(c3x + 2 * sc, btnY, btnW, 20 * sc).toNearestInt());
     resetBtn.setBounds(juce::Rectangle<float>(c3x + btnW + 6 * sc, btnY, btnW, 20 * sc).toNearestInt());
 }

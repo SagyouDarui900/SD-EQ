@@ -35,11 +35,11 @@ private:
     float meterPeakL = 0.0f, meterPeakR = 0.0f;
 
     juce::ComboBox presetBox;
-    juce::TextButton abBtn { "A" }, charBtn { "CLN" }, preBtn { "PRE" }, frzBtn { "FRZ" }, tiltBtn { "+4.5dB" };
+    juce::TextButton abBtn { "A" }, charBtn { "CLN" }, preBtn { "PRE" }, frzBtn { "FRZ" }, tiltBtn { "+4.5 dB" };
 
     std::array<juce::TextButton, SDEQProcessor::kNumBands> bandBtns;
     juce::TextButton plusBtn { "+" }, minusBtn { "-" };
-    juce::TextButton activeBtn { "ON" }, slopeBtn { "12dB" };
+    juce::TextButton activeBtn { "ON" }, slopeBtn { "12 dB" };
     std::array<juce::TextButton, 8> typeBtns;
 
     juce::Slider freqKnob, gainKnob, qKnob;

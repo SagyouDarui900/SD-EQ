@@ -37,7 +37,13 @@ public:
     sd::dsp::BandParams getBandParamsSnapshot(int bandIdx) const noexcept;
     float evalBandMagnitudeSq(int bandIdx, float freqHz, float scaleMul) const noexcept
     {
-        return bands[static_cast<size_t>(bandIdx)].evalMagnitudeSq(freqHz, getBandParamsSnapshot(bandIdx), scaleMul);
+        return evalBandMagnitudeSq(bandIdx, freqHz, scaleMul, getBandParamsSnapshot(bandIdx));
+    }
+    // Evaluate with caller-supplied parameters so live dynamic gain can be
+    // folded into the band before evaluation instead of re-reading a snapshot.
+    float evalBandMagnitudeSq(int bandIdx, float freqHz, float scaleMul, const sd::dsp::BandParams& bp) const noexcept
+    {
+        return bands[static_cast<size_t>(bandIdx)].evalMagnitudeSq(freqHz, bp, scaleMul);
     }
     float getBandLiveDynGainDb(int bandIdx) const noexcept
     {
@@ -57,6 +63,7 @@ public:
     }
     void addBand();
     void removeBand(int idx);
+    void resetBand(int bandIdx);
 
     void toggleAB();
     void copyCurrentToOtherAB();

@@ -20,12 +20,13 @@ inline const ThemePalette kPalette = {
     juce::Colour(0xFFD6D6D6)  // borderLine
 };
 
-inline void drawHexagon(juce::Graphics& g, float cx, float cy, float r, bool filled, float strokeW = 1.4f)
+inline void drawHexagon(juce::Graphics& g, float cx, float cy, float r, bool filled, float strokeW = 1.4f,
+                        float startAngle = 0.0f)
 {
     juce::Path hex;
     for (int i = 0; i < 6; ++i)
     {
-        const float a = static_cast<float>(i) * juce::MathConstants<float>::pi / 3.0f;
+        const float a = startAngle + static_cast<float>(i) * juce::MathConstants<float>::pi / 3.0f;
         const float x = cx + std::cos(a) * r;
         const float y = cy + std::sin(a) * r;
         if (i == 0) hex.startNewSubPath(x, y);
@@ -88,37 +89,43 @@ public:
         const float cy = y + h * 0.5f;
         const float r = std::min(w, h) * 0.36f;
         const float ang = startAngle + sliderPos * (endAngle - startAngle);
+        // All small dimensions scale with the knob width so the dots and arcs
+        // keep their proportions at any editor size.
+        const float unit = w / 44.0f;
+        // Dot ring radius: keep the dots inside the knob bounds.
+        const float dotR = std::min(r + 4.8f * unit, std::min(w, h) * 0.5f - 2.5f * unit);
+        const float dotRad = 1.5f * unit;
 
         for (int i = 0; i < 9; ++i)
         {
             const float da = startAngle + (endAngle - startAngle) * (i / 8.0f) - juce::MathConstants<float>::halfPi;
-            const float dx = cx + std::cos(da) * (r + 4.8f);
-            const float dy = cy + std::sin(da) * (r + 4.8f);
+            const float dx = cx + std::cos(da) * dotR;
+            const float dy = cy + std::sin(da) * dotR;
             g.setColour(enabled && da <= (ang - juce::MathConstants<float>::halfPi + 0.01f) ? p.mainAccent : p.borderLine);
-            g.fillEllipse(dx - 1.5f, dy - 1.5f, 3.0f, 3.0f);
+            g.fillEllipse(dx - dotRad, dy - dotRad, dotRad * 2.0f, dotRad * 2.0f);
         }
 
         juce::Path bgArc, valArc;
         bgArc.addCentredArc(cx, cy, r, r, 0.0f, startAngle, endAngle, true);
         g.setColour(p.borderLine);
-        g.strokePath(bgArc, juce::PathStrokeType(2.8f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+        g.strokePath(bgArc, juce::PathStrokeType(2.8f * unit, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
 
         if (enabled && sliderPos > 0.005f)
         {
             valArc.addCentredArc(cx, cy, r, r, 0.0f, startAngle, ang, true);
             g.setColour(p.mainAccent);
-            g.strokePath(valArc, juce::PathStrokeType(2.8f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+            g.strokePath(valArc, juce::PathStrokeType(2.8f * unit, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
         }
 
-        const float ir = r - 3.6f;
+        const float ir = r - 3.6f * unit;
         g.setColour(p.baseBg);
         g.fillEllipse(cx - ir, cy - ir, ir * 2.0f, ir * 2.0f);
         g.setColour(enabled ? (s.isMouseOverOrDragging() ? p.mainAccent : p.textMain) : p.borderLine);
-        g.drawEllipse(cx - ir, cy - ir, ir * 2.0f, ir * 2.0f, 1.5f);
-        g.fillEllipse(cx - 1.8f, cy - 1.8f, 3.6f, 3.6f);
+        g.drawEllipse(cx - ir, cy - ir, ir * 2.0f, ir * 2.0f, 1.5f * unit);
+        g.fillEllipse(cx - 1.8f * unit, cy - 1.8f * unit, 3.6f * unit, 3.6f * unit);
 
         const float pa = ang - juce::MathConstants<float>::halfPi;
-        g.drawLine(cx, cy, cx + std::cos(pa) * (ir - 1.5f), cy + std::sin(pa) * (ir - 1.5f), 1.6f);
+        g.drawLine(cx, cy, cx + std::cos(pa) * (ir - 1.5f * unit), cy + std::sin(pa) * (ir - 1.5f * unit), 1.6f * unit);
     }
 
     void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&,
@@ -126,7 +133,7 @@ public:
     {
         const auto& p = palette();
         auto bounds = b.getLocalBounds().toFloat().reduced(0.8f);
-        const float rad = std::min(5.0f, bounds.getHeight() * 0.45f);
+        const float rad = bounds.getHeight() * 0.25f;
         const bool on = b.getToggleState();
         const bool isDark = b.getProperties().getWithDefault("darkStyle", false);
         const juce::Colour accent = isDark ? p.textMain : p.mainAccent;
@@ -137,7 +144,7 @@ public:
         if (!on)
         {
             g.setColour(border);
-            g.drawRoundedRectangle(bounds, rad, 1.4f);
+            g.drawRoundedRectangle(bounds, rad, bounds.getHeight() * 0.07f);
         }
     }
 
@@ -155,14 +162,16 @@ public:
     {
         const auto& p = palette();
         auto bounds = juce::Rectangle<float>(0.8f, 0.8f, w - 1.6f, h - 1.6f);
+        const float rad = h * 0.28f;
         g.setColour(p.baseBg);
-        g.fillRoundedRectangle(bounds, 4.5f);
+        g.fillRoundedRectangle(bounds, rad);
         g.setColour(p.textMain);
-        g.drawRoundedRectangle(bounds, 4.5f, 1.3f);
+        g.drawRoundedRectangle(bounds, rad, h * 0.08f);
 
         juce::Path arrow;
-        const float ax = w - 10.0f, ay = h * 0.5f;
-        arrow.addTriangle(ax - 3.0f, ay - 2.0f, ax + 3.0f, ay - 2.0f, ax, ay + 2.5f);
+        const float ax = w - h * 0.625f, ay = h * 0.5f;
+        const float ahw = h * 0.19f;
+        arrow.addTriangle(ax - ahw, ay - h * 0.125f, ax + ahw, ay - h * 0.125f, ax, ay + h * 0.156f);
         g.fillPath(arrow);
     }
 

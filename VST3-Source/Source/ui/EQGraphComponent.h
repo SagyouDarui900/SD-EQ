@@ -91,7 +91,7 @@ public:
                 auto bpEval = bp;
                 if (bp.active)
                     bpEval.gainDb += processor.getBandLiveDynGainDb(b) / std::max(0.01f, scaleMul);
-                const float msq = processor.evalBandMagnitudeSq(b, fEv, scaleMul);
+                const float msq = processor.evalBandMagnitudeSq(b, fEv, scaleMul, bpEval);
                 if (bp.active)
                 {
                     if (bp.stereo == sd::dsp::StereoMode::Stereo) { m1 *= msq; m2 *= msq; }
@@ -270,9 +270,9 @@ public:
             static const char* notes[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
             const int oct = static_cast<int>(std::floor(semi / 12.0f)) - 1;
             const int n = ((semi % 12) + 12) % 12;
-            const juce::String txt = (hf >= 1000.0f ? juce::String(hf * 0.001f, 2) + "kHz" : juce::String(std::round(hf), 0) + "Hz")
+            const juce::String txt = (hf >= 1000.0f ? juce::String(hf * 0.001f, 2) + " kHz" : juce::String(std::round(hf), 0) + " Hz")
                                    + " (" + notes[n] + juce::String(oct) + ") "
-                                   + (hdb >= 0 ? "+" : "") + juce::String(hdb, 1) + "dB";
+                                   + (hdb >= 0 ? "+" : "") + juce::String(hdb, 1) + " dB";
             g.setColour(palette.textMain);
             g.setFont(lnfRef.monoFont(11.0f));
             g.drawText(txt, static_cast<int>(gx + 34), static_cast<int>(gy + 2), 180, 14, juce::Justification::left);
@@ -458,16 +458,7 @@ private:
             else if (res >= 10 && res <= 17) setBandParam(b, "type", static_cast<float>(res - 10));
             else if (res >= 20 && res <= 25) setBandParam(b, "slope", static_cast<float>(res - 20));
             else if (res == 30) toggleBandBool(b, "active");
-            else if (res == 31)
-            {
-                static const float defF[12] = { 30,60,120,250,500,1000,2000,3500,5000,8000,12000,16000 };
-                setBandParam(b, "freq", b < 12 ? defF[b] : 1000.0f); setBandParam(b, "gain", 0.0f); setBandParam(b, "q", 0.71f);
-                setBandParam(b, "type", b == 0 ? 1.0f : b == 11 ? 2.0f : 0.0f);
-                setBandParam(b, "stereo", 0.0f); setBandParam(b, "active", (b < 6 || b >= 12) ? 1.0f : 0.0f);
-                setBandParam(b, "slope", 1.0f); setBandParam(b, "dyn_rng", 0.0f); setBandParam(b, "dyn_thr", -18.0f);
-                setBandParam(b, "dyn_atk", 10.0f); setBandParam(b, "dyn_rel", 80.0f); setBandParam(b, "ext_sc", 0.0f);
-                setBandParam(b, "sc_flt", 0.0f);
-            }
+            else if (res == 31) processor.resetBand(b);
             if (onParameterEdited) onParameterEdited();
         });
     }
