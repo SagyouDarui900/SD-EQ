@@ -581,6 +581,10 @@ void SDEQProcessor::setStateInformation(const void* data, int sizeInBytes)
             }
         }
         apvts.replaceState(newState);
+        // A/B slots hold a copy of the previous session's state: clear them
+        // so toggling A/B after loading cannot switch back to stale state.
+        otherSlotState = juce::ValueTree();
+        slotBActive = false;
         // States saved by the old fixed 12-band version have no num_bands:
         // complement it to 12 so bands 7-12 keep being processed. When the
         // state does contain num_bands, its value is respected as-is.

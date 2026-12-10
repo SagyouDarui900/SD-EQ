@@ -15,7 +15,7 @@ struct Layout
     float graphX = 178.0f, graphY = 28.0f, graphW = 536.0f, graphH = 232.0f;
     float meterX = 728.0f, meterW = 118.0f;
     float dividerY = 268.0f, colHeaderY = 276.0f, colHeaderH = 19.0f, controlsTop = 300.0f;
-    float knobTopY = 342.0f, knobBotY = 404.0f;
+    float knobTopY = 336.0f, knobBotY = 410.0f;
     float bottomBtnY = 480.0f;
     float kr2 = 22.0f, kr3 = 17.5f;
 };
@@ -37,8 +37,8 @@ Layout computeLayout(int width, int height)
     l.dividerY = l.oy + 268.0f * l.sc;
     l.colHeaderY = l.oy + 276.0f * l.sc; l.colHeaderH *= l.sc;
     l.controlsTop = l.oy + 300.0f * l.sc;
-    l.knobTopY = l.oy + 342.0f * l.sc;
-    l.knobBotY = l.oy + 404.0f * l.sc;
+    l.knobTopY = l.oy + 336.0f * l.sc;
+    l.knobBotY = l.oy + 410.0f * l.sc;
     l.bottomBtnY = l.oy + 480.0f * l.sc;
     l.kr2 *= l.sc; l.kr3 *= l.sc;
     return l;
@@ -622,7 +622,7 @@ void SDEQEditor::paint(juce::Graphics& g)
     // starts below the value labels and ends in a via just above the SC/AUTO
     // buttons. Vertical, then 45 degrees, then a via.
     const float trX1 = c3x + colW * 0.335f, trX2 = c3x + colW * 0.665f;
-    const float trY0 = oy + 436.0f * sc, trY1 = oy + 441.0f * sc, trY2 = oy + 446.0f * sc;
+    const float trY0 = oy + 432.0f * sc, trY1 = oy + 437.0f * sc, trY2 = oy + 442.0f * sc;
     g.drawLine(trX1, trY0, trX1, trY1, 1.2f * sc);
     g.drawLine(trX1, trY1, trX1 + 5.0f * sc, trY2, 1.2f * sc);
     g.fillEllipse(trX1 + 5.0f * sc - 1.8f * sc, trY2 - 1.8f * sc, 3.6f * sc, 3.6f * sc);
@@ -722,7 +722,7 @@ void SDEQEditor::resized()
     freqKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, L.knobTopY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
     gainKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.73f - kr2, L.knobTopY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
     qKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, L.knobBotY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
-    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.50f, L.oy + 394 * sc, colW * 0.46f, 20 * sc).toNearestInt());
+    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.50f, L.oy + 400 * sc, colW * 0.46f, 20 * sc).toNearestInt());
 
     const float btnY = L.bottomBtnY, c2bw = (colW - 8 * sc) * 0.5f;
     soloBtn.setBounds(juce::Rectangle<float>(c2x + 2 * sc, btnY, c2bw, 20 * sc).toNearestInt());
