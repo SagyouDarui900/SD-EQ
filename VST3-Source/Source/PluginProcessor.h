@@ -77,6 +77,7 @@ private:
     std::atomic<float> *outGainPtr = nullptr, *scalePtr = nullptr, *bypassPtr = nullptr, *soloPtr = nullptr, *autoGainPtr = nullptr, *charModePtr = nullptr, *numBandsPtr = nullptr;
     std::array<sd::dsp::BandParams, kNumBands> lastAgBands {};
     float lastAgScale = -1.0f, cachedAutoGainDb = 0.0f;
+    int lastAgNumBands = 6;
     bool agDirty = true;
     std::array<sd::dsp::SVFBand, kNumBands> bands;
     juce::SmoothedValue<float> outGainS;

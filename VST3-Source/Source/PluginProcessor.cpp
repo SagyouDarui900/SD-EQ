@@ -273,6 +273,10 @@ void SDEQProcessor::removeBand(int idx)
                     dp->setValueNotifyingHost(sp->getValue());
         }
     }
+    // Reset the filter state of the shifted slots: the old band's integrators
+    // and detector state must not leak into the new band's sound.
+    for (int i = idx; i < n - 1; ++i)
+        bands[static_cast<size_t>(i)].reset();
     if (auto* param = apvts.getParameter("num_bands"))
         param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(n - 1)));
     agDirty = true;
@@ -332,7 +336,7 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     const int numBands    = getNumBands();
 
     std::array<sd::dsp::BandParams, kNumBands> bpList;
-    bool eqChanged = (std::abs(scaleMul - lastAgScale) > 1e-5f);
+    bool eqChanged = (std::abs(scaleMul - lastAgScale) > 1e-5f) || (numBands != lastAgNumBands);
     for (int i = 0; i < numBands; ++i)
     {
         const auto bp = getBandParamsSnapshot(i);
@@ -368,6 +372,7 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         }
         cachedAutoGainDb = std::clamp(-(sumDb / 24.0f), -12.0f, 12.0f);
         agDirty = false;
+        lastAgNumBands = numBands;
     }
     const float agDb = autoGainOn ? cachedAutoGainDb : 0.0f;
     autoGainDb.store(agDb, std::memory_order_relaxed);
@@ -524,7 +529,25 @@ void SDEQProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml && xml->hasTagName(apvts.state.getType()))
-        apvts.replaceState(juce::ValueTree::fromXml(*xml));
+    {
+        auto newState = juce::ValueTree::fromXml(*xml);
+        bool hasNumBands = false;
+        for (auto child : newState)
+        {
+            if (child.getProperty("id").toString() == "num_bands")
+            {
+                hasNumBands = true;
+                break;
+            }
+        }
+        apvts.replaceState(newState);
+        // States saved by the old fixed 12-band version have no num_bands:
+        // complement it to 12 so bands 7-12 keep being processed. When the
+        // state does contain num_bands, its value is respected as-is.
+        if (!hasNumBands)
+            if (auto* param = apvts.getParameter("num_bands"))
+                param->setValueNotifyingHost(param->convertTo0to1(12.0f));
+    }
 }
 
 juce::AudioProcessorEditor* SDEQProcessor::createEditor() { return new SDEQEditor(*this); }

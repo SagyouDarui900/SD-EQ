@@ -1,6 +1,6 @@
 # SD-EQ (VST3)
 
-Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer built with **JUCE 8** and **C++20**. Bands are added as needed, ReaEQ-style: **up to 24 bands**, starting from **6 bands**.
+Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer built with **JUCE 8** and **C++20**. Bands are added as needed, ReaEQ-style: **up to 24 bands**, starting from **6 bands**. (The JSFX version is capped at 20 bands by REAPER's 256-slider limit.)
 
 ## Prerequisites
 

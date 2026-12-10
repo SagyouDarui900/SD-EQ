@@ -611,12 +611,14 @@ void SDEQEditor::resized()
     const float colW = (mainW - 42.0f * sc) / 3.0f;
     const float c1x = mainX + 14.0f * sc, c2x = c1x + colW + 7.0f * sc, c3x = c2x + colW + 7.0f * sc;
 
-    // Band buttons: dynamic grid (bands + "+" + "-"); shrinks as the count grows
+    // Band buttons: dynamic grid (bands + "+" + "-"); shrinks as the count grows.
+    // Columns are capped at 6 so "B24" still fits: at 8 columns a button would
+    // be ~20 px wide. 24 bands + "+" + "-" = 26 buttons need 5 rows at 6 columns.
     const int totalBtns = processor.getNumBands() + 2;
-    const int bbCols = totalBtns <= 14 ? 4 : totalBtns <= 20 ? 6 : 8;
+    const int bbCols = totalBtns <= 14 ? 4 : 6;
     const int bbRows = (totalBtns + bbCols - 1) / bbCols;
-    const float bbPitch = bbRows <= 3 ? 22.0f * sc : 17.0f * sc;
-    const float bbH = bbRows <= 3 ? 18.0f * sc : 15.0f * sc;
+    const float bbPitch = bbRows <= 3 ? 22.0f * sc : bbRows == 4 ? 17.0f * sc : 14.0f * sc;
+    const float bbH = bbRows <= 3 ? 18.0f * sc : bbRows == 4 ? 15.0f * sc : 13.0f * sc;
     const float bbW = colW / static_cast<float>(bbCols) - 3 * sc;
     auto bandBtnBounds = [&](int idx)
     {

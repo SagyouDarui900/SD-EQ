@@ -399,7 +399,7 @@ function add_band() local(nb, rsi2) (
 );
 
 // Delete the selected band; later bands shift down by one (parameter values copied)
-function delete_band() local(db, si, oi) (
+function delete_band() local(db, si, oi, dbase) (
   g_num_bands > 1 ? (
     db = sel_band;
     si = db;
@@ -410,6 +410,20 @@ function delete_band() local(db, si, oi) (
     si = db;
     loop(g_num_bands - 1 - db,
       oi = 0; loop(12, sliderchange(b_sl(si, oi)); oi += 1;);
+      si += 1;
+    );
+    // Reset the filter state of the shifted bands: the old band's integrators
+    // and detector state must not leak into the new band's sound. Clearing [36]
+    // makes the next sample snap smoothing to the new targets (see @sample).
+    si = db;
+    loop(g_num_bands - 1 - db,
+      dbase = BAND_MEM + si * BAND_STRIDE;
+      dbase[3] = 0; dbase[4] = 0; dbase[5] = 0; dbase[6] = 0;
+      dbase[15] = 0; dbase[16] = 0; dbase[17] = 0; dbase[18] = 0;
+      dbase[19] = 0; dbase[20] = 0; dbase[21] = 0; dbase[22] = 0;
+      dbase[39] = 0; dbase[40] = 0; dbase[41] = 0; dbase[42] = 0;
+      dbase[43] = 0; dbase[44] = 0; dbase[45] = 0; dbase[46] = 0;
+      dbase[36] = 0;
       si += 1;
     );
     slider150 = g_num_bands - 1; sliderchange(150);
