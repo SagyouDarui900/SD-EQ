@@ -462,7 +462,7 @@ void SDEQEditor::paint(juce::Graphics& g)
 
     g.setColour(pal.subDecor);
     g.setFont(lnf.monoFont(10.5f * sc));
-    g.drawText("SD-SERIES", juce::Rectangle<float>(ox + 14 * sc, oy + 448 * sc, 136 * sc, 14 * sc), juce::Justification::left);
+    g.drawText("SD-AUDIO", juce::Rectangle<float>(ox + 14 * sc, oy + 448 * sc, 136 * sc, 14 * sc), juce::Justification::left);
 
     // Top Headers + Graph Corner Target Brackets
     const float gx = mainX + 14.0f * sc, gy = oy + 28.0f * sc, gw = 436.0f * sc, gh = 198.0f * sc;

@@ -1095,7 +1095,7 @@ idle_counter = (idle_counter + 1) % 30;
   set_hex(c_textInv); gfx_x = ox + 18 * sc; gfx_y = oy + 54 * sc; gfx_drawstr("DYN-BAND // DECRAMPED");
   
   gfx_setfont(8);
-  set_hex(c_decor); gfx_x = ox + 14 * sc; gfx_y = oy + 448 * sc; gfx_drawstr("SD-SERIES");
+  set_hex(c_decor); gfx_x = ox + 14 * sc; gfx_y = oy + 448 * sc; gfx_drawstr("SD-AUDIO");
   
   draw_capsule(gx, oy + 6 * sc, 118 * sc, 16 * sc, 8 * sc, 1, c_textMain, c_textMain);
   gfx_setfont(4);
