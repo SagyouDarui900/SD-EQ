@@ -158,7 +158,9 @@ void SDEQProcessor::prepareToPlay(double sampleRate, int)
     dcStateL = dcPrevL = dcStateR = dcPrevR = 0.0f;
     dcCoeff = std::exp(-6.28318530718f * 5.0f / static_cast<float>(std::max(8000.0, sampleRate)));
     soloState.fill(0.0f);
+    solo1pState.fill(0.0f);
     soloLastFc = -1.0f;
+    soloLastSlope = -1;
     specPreRing.fill(0.0f);
     specPostRing.fill(0.0f);
     specWritePos.store(0, std::memory_order_relaxed);
@@ -396,11 +398,19 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
     const int sbIdx = std::clamp(soloBandIdx.load(std::memory_order_relaxed), 0, numBands - 1);
     const auto& sb = bpList[static_cast<size_t>(sbIdx)];
+    const int sTy = (sb.type == sd::dsp::FilterType::LowShelf || sb.type == sd::dsp::FilterType::LowPass) ? 4
+                  : (sb.type == sd::dsp::FilterType::HighShelf || sb.type == sd::dsp::FilterType::HighPass) ? 3 : 0;
+    const int sbSlope = static_cast<int>(sb.slope);
+    // Same stage / 1-pole rules as the main path (SVFBand): 48 dB -> 4 stages,
+    // 24/36 dB -> 2 stages, otherwise 1 stage; HP/LP at 6 dB is 1-pole only,
+    // 18/36 dB adds one 1-pole stage after the SVF stages. BPF solo never uses 1-pole.
+    const bool soloIsHpLp = (sTy == 3 || sTy == 4);
+    const bool soloIs1Pole = soloIsHpLp && sb.slope == sd::dsp::FilterSlope::dB6;
+    const bool soloHasOddPole = soloIsHpLp && (sb.slope == sd::dsp::FilterSlope::dB18 || sb.slope == sd::dsp::FilterSlope::dB36);
+    const int soloNumStages = soloIs1Pole ? 0 : (sb.slope == sd::dsp::FilterSlope::dB48 ? 4 : (sb.slope == sd::dsp::FilterSlope::dB24 || sb.slope == sd::dsp::FilterSlope::dB36) ? 2 : 1);
     if (soloOn && !bypassed)
     {
-        const int sTy = (sb.type == sd::dsp::FilterType::LowShelf || sb.type == sd::dsp::FilterType::LowPass) ? 4
-                      : (sb.type == sd::dsp::FilterType::HighShelf || sb.type == sd::dsp::FilterType::HighPass) ? 3 : 0;
-        if (std::abs(sb.freqHz - soloLastFc) > 0.01f || std::abs(sb.q - soloLastQ) > 0.001f || sTy != soloLastType)
+        if (std::abs(sb.freqHz - soloLastFc) > 0.01f || std::abs(sb.q - soloLastQ) > 0.001f || sTy != soloLastType || sbSlope != soloLastSlope)
         {
             const float fc = std::clamp(sb.freqHz, 20.0f, static_cast<float>(currentSampleRate * 0.45));
             const float w0 = 6.28318530718f * fc / static_cast<float>(currentSampleRate);
@@ -412,7 +422,23 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             if (sTy == 3) { soloM0 = 1.0f; soloM1 = -k; soloM2 = -1.0f; }
             else if (sTy == 4) { soloM0 = 0.0f; soloM1 = 0.0f; soloM2 = 1.0f; }
             else { soloM0 = 0.0f; soloM1 = k; soloM2 = 0.0f; }
-            soloLastFc = sb.freqHz; soloLastQ = sb.q; soloLastType = sTy;
+            if (soloIs1Pole || soloHasOddPole)
+            {
+                const float g1p = std::tan(0.5f * w0);
+                soloA1p = g1p / (1.0f + g1p);
+            }
+            // Reset solo state only when the stage count or 1-pole use changes;
+            // fc/Q-only changes keep the state to avoid clicks.
+            const bool oldIsHpLp = (soloLastType == 3 || soloLastType == 4);
+            const bool oldIs1Pole = oldIsHpLp && soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB6);
+            const bool oldHasOddPole = oldIsHpLp && (soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB18) || soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB36));
+            const int oldNumStages = oldIs1Pole ? 0 : (soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB48) ? 4 : (soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB24) || soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB36)) ? 2 : 1);
+            if (soloNumStages != oldNumStages || (soloIs1Pole || soloHasOddPole) != (oldIs1Pole || oldHasOddPole))
+            {
+                soloState.fill(0.0f);
+                solo1pState.fill(0.0f);
+            }
+            soloLastFc = sb.freqHz; soloLastQ = sb.q; soloLastType = sTy; soloLastSlope = sbSlope;
         }
     }
 
@@ -427,17 +453,39 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     float pkL = 0.0f, pkR = 0.0f;
     int wp = specWritePos.load(std::memory_order_relaxed);
 
-    auto tickSolo = [&](float x, int stOff) -> float
+    auto tickSolo = [&](float x, int stage, int stOff) -> float
     {
-        float ic1 = soloState[static_cast<size_t>(stOff)];
-        float ic2 = soloState[static_cast<size_t>(stOff + 1)];
+        const int idx = stage * 4 + stOff;
+        float ic1 = soloState[static_cast<size_t>(idx)];
+        float ic2 = soloState[static_cast<size_t>(idx + 1)];
         const float v3 = x - ic2;
         const float v1 = soloA1 * ic1 + soloA2 * v3;
         const float v2 = ic2 + soloA2 * ic1 + soloA3 * v3;
         ic1 = 2.0f * v1 - ic1; ic2 = 2.0f * v2 - ic2;
-        soloState[static_cast<size_t>(stOff)] = ic1;
-        soloState[static_cast<size_t>(stOff + 1)] = ic2;
+        soloState[static_cast<size_t>(idx)] = ic1;
+        soloState[static_cast<size_t>(idx + 1)] = ic2;
         return soloM0 * x + soloM1 * v1 + soloM2 * v2;
+    };
+
+    // 1-pole solo tick, same formula as SVFBand::tick1PoleWithCoeff (written out
+    // here because that function is private). isHP is true for solo type HP (3).
+    auto tickSolo1p = [&](float x, float& z1) -> float
+    {
+        const float v = (x - z1) * soloA1p;
+        const float lp = v + z1;
+        z1 = lp + v;
+        return (sTy == 3) ? (x - lp) : lp;
+    };
+
+    auto applySolo = [&](float x, int stOff, int p1Idx) -> float
+    {
+        if (soloIs1Pole)
+            return tickSolo1p(x, solo1pState[static_cast<size_t>(p1Idx)]);
+        for (int st = 0; st < soloNumStages; ++st)
+            x = tickSolo(x, st, stOff);
+        if (soloHasOddPole)
+            x = tickSolo1p(x, solo1pState[static_cast<size_t>(p1Idx)]);
+        return x;
     };
 
     auto applyChar = [&](float x, float& dcSt, float& dcPr) -> float
@@ -468,11 +516,11 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         {
             if (soloOn)
             {
-                if (sb.stereo == sd::dsp::StereoMode::Stereo) { l = tickSolo(l, 0); r = tickSolo(r, 2); }
-                else if (sb.stereo == sd::dsp::StereoMode::Mid) { const float m = tickSolo(0.5f * (l + r), 0); l = m; r = m; }
-                else if (sb.stereo == sd::dsp::StereoMode::Side) { const float sd = tickSolo(0.5f * (l - r), 2); l = sd; r = -sd; }
-                else if (sb.stereo == sd::dsp::StereoMode::Left) { l = tickSolo(l, 0); r = 0.0f; }
-                else { l = 0.0f; r = tickSolo(r, 2); }
+                if (sb.stereo == sd::dsp::StereoMode::Stereo) { l = applySolo(l, 0, 0); r = applySolo(r, 2, 1); }
+                else if (sb.stereo == sd::dsp::StereoMode::Mid) { const float m = applySolo(0.5f * (l + r), 0, 0); l = m; r = m; }
+                else if (sb.stereo == sd::dsp::StereoMode::Side) { const float sd = applySolo(0.5f * (l - r), 2, 1); l = sd; r = -sd; }
+                else if (sb.stereo == sd::dsp::StereoMode::Left) { l = applySolo(l, 0, 0); r = 0.0f; }
+                else { l = 0.0f; r = applySolo(r, 2, 1); }
             }
             else
             {
@@ -486,6 +534,8 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
                 }
             }
         }
+
+        if (!bypassed) { l = std::clamp(l, -4.0f, 4.0f); r = std::clamp(r, -4.0f, 4.0f); }
 
         chL[s] = l;
         if (chR) chR[s] = r;

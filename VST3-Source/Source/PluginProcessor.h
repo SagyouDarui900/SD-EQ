@@ -91,9 +91,11 @@ private:
     bool slotBActive = false;
 
     std::atomic<int> soloBandIdx { 0 };
-    std::array<float, 4> soloState {};
+    std::array<float, 16> soloState {};
     float soloLastFc = -1.0f, soloLastQ = -1.0f;
-    int soloLastType = -1;
+    int soloLastType = -1, soloLastSlope = -1;
+    float soloA1p = 0.0f;
+    std::array<float, 2> solo1pState {};
     float soloA1 = 0, soloA2 = 0, soloA3 = 0, soloM0 = 1, soloM1 = 0, soloM2 = 0;
 
     std::array<float, kSpecSize> specPreRing {}, specPostRing {};

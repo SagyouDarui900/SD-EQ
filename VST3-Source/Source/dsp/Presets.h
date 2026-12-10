@@ -10,9 +10,9 @@ struct PresetDef
     std::array<BandParams, 12> bands;
 };
 
-constexpr BandParams makeInactive(float f, FilterType t = FilterType::Bell) noexcept
+constexpr BandParams makeInactive(float f, float q = 0.71f, FilterType t = FilterType::Bell) noexcept
 {
-    return { f, 0.0f, 0.71f, t, StereoMode::Stereo, false, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false };
+    return { f, 0.0f, q, t, StereoMode::Stereo, false, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false };
 }
 
 inline const std::array<PresetDef, 13> kFactoryPresets = {{
@@ -24,107 +24,107 @@ inline const std::array<PresetDef, 13> kFactoryPresets = {{
         { 500.0f, 0.0f, 0.71f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 1000.0f, 0.0f, 0.71f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "02: VOCAL CLEAN", {{
         { 90.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB24, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 250.0f, -2.5f, 1.40f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 800.0f, -1.0f, 1.20f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 3500.0f, 2.0f, 1.10f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(7000.0f),
+        makeInactive(7000.0f, 2.0f),
         { 12000.0f, 2.5f, 0.71f, FilterType::HighShelf, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "03: VOCAL DE-ESS", {{
         { 100.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB24, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 320.0f, -2.0f, 1.50f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, -2.0f, -24.0f, 15.0f, 100.0f, false },
-        makeInactive(1200.0f),
+        makeInactive(1200.0f, 1.0f),
         { 3200.0f, 1.5f, 1.00f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 6800.0f, 0.0f, 3.00f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, -5.5f, -22.0f, 2.0f, 45.0f, false },
         { 13000.0f, 2.0f, 0.71f, FilterType::HighShelf, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "04: KICK PUNCH", {{
         { 32.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB24, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 55.0f, 2.5f, 1.20f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 280.0f, -3.5f, 1.50f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(1200.0f),
+        makeInactive(1200.0f, 1.0f),
         { 3500.0f, 3.0f, 1.40f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(12000.0f, FilterType::LowPass),
+        makeInactive(12000.0f, 0.71f, FilterType::LowPass),
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "05: KICK TIGHT", {{
         { 40.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB48, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 65.0f, 1.5f, 1.40f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 380.0f, -4.0f, 1.80f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 2500.0f, 2.0f, 1.50f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(6000.0f),
+        makeInactive(6000.0f, 1.0f),
         { 10000.0f, 0.0f, 0.71f, FilterType::LowPass, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "06: SNARE CRACK", {{
         { 95.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB24, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 190.0f, 2.0f, 1.60f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 450.0f, -3.0f, 2.00f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(1800.0f),
+        makeInactive(1800.0f, 1.0f),
         { 4500.0f, 2.5f, 1.20f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 10000.0f, 2.0f, 0.71f, FilterType::HighShelf, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "07: BASS SOLID", {{
         { 35.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB24, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 80.0f, 2.0f, 1.20f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 240.0f, -2.5f, 1.40f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 1400.0f, 2.5f, 1.30f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(4000.0f),
+        makeInactive(4000.0f, 1.0f),
         { 7000.0f, 0.0f, 0.71f, FilterType::LowPass, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "08: BASS DYN SUB", {{
         { 35.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB24, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 65.0f, 0.0f, 1.40f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, -4.5f, -20.0f, 5.0f, 110.0f, false },
         { 280.0f, -2.0f, 1.40f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 900.0f, 2.0f, 1.20f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(3000.0f),
+        makeInactive(3000.0f, 1.0f),
         { 6000.0f, 0.0f, 0.71f, FilterType::LowPass, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "09: A.GUITAR AIR", {{
         { 85.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 180.0f, 0.0f, 1.60f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, -3.5f, -20.0f, 12.0f, 90.0f, false },
         { 550.0f, -2.0f, 1.50f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 3000.0f, 1.0f, 1.20f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(6500.0f),
+        makeInactive(6500.0f, 2.0f),
         { 10000.0f, 2.5f, 0.71f, FilterType::HighShelf, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "10: E.GUITAR FIT", {{
         { 110.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB24, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 260.0f, -2.5f, 1.40f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(800.0f),
+        makeInactive(800.0f, 1.2f),
         { 2800.0f, 2.0f, 1.20f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 4800.0f, 0.0f, 2.50f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, -3.0f, -20.0f, 6.0f, 70.0f, false },
         { 8500.0f, 0.0f, 0.71f, FilterType::LowPass, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "11: PIANO CLEAR", {{
         { 60.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 220.0f, -2.5f, 1.30f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(700.0f),
+        makeInactive(700.0f, 1.0f),
         { 2500.0f, 1.5f, 1.10f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(6000.0f),
+        makeInactive(6000.0f, 1.0f),
         { 11000.0f, 2.0f, 0.71f, FilterType::HighShelf, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "12: DRUM BUS GLUE", {{
         { 30.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
@@ -132,9 +132,9 @@ inline const std::array<PresetDef, 13> kFactoryPresets = {{
         { 400.0f, -1.5f, 1.20f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 3200.0f, 1.0f, 1.00f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 10000.0f, 1.5f, 0.71f, FilterType::HighShelf, StereoMode::Side, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
-        makeInactive(16000.0f, FilterType::LowPass),
+        makeInactive(16000.0f, 0.71f, FilterType::LowPass),
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}},
     { "13: MASTER TIGHT", {{
         { 28.0f, 0.0f, 0.71f, FilterType::HighPass, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
@@ -144,7 +144,7 @@ inline const std::array<PresetDef, 13> kFactoryPresets = {{
         { 3000.0f, 0.5f, 0.90f, FilterType::Bell, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         { 12000.0f, 1.2f, 0.71f, FilterType::HighShelf, StereoMode::Stereo, true, FilterSlope::dB12, 0.0f, -18.0f, 10.0f, 80.0f, false },
         makeInactive(2000.0f), makeInactive(3500.0f), makeInactive(5000.0f),
-        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, FilterType::HighShelf)
+        makeInactive(8000.0f), makeInactive(12000.0f), makeInactive(16000.0f, 0.71f, FilterType::HighShelf)
     }}}
 }};
 } // namespace sd::dsp

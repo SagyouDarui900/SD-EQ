@@ -291,7 +291,7 @@ BAND_STRIDE = 56;
 // 47: last_slope, 48..51: det_a1,det_a2,det_a3,det_k, 52: det_valid
 BAND_MEM = 0;           // 20 bands * 56 slots = 1120
 GFX_COEFF_MEM = 1120;  // 20 bands * 12 slots = 240
-SOLO_MEM = 1360;       // 8 coeffs + 8 states
+SOLO_MEM = 1600;       // 26 slots: [0..7] coeffs (a1,a2,a3,m0,m1,m2,g,k), [8..23] SVF stage states (stage s, ch off c: 8+s*4+c), [24] 1-pole state L, [25] 1-pole state R
 AUTOGAIN_MEM = 1376;   // 20 bands * 8 slots = 160
 
 ENV_LEN = 64;
@@ -336,7 +336,7 @@ pre_M_env = 0; pre_S_env = 0; post_M_env = 0; post_S_env = 0;
 delta_M_db = 0; delta_S_db = 0;
 g_auto_gain_db = 0.0;
 ag_dirty = 1;
-solo_last_fc = -1; solo_last_q = -1; solo_last_ty = -1;
+solo_last_fc = -1; solo_last_q = -1; solo_last_ty = -1; solo_last_slp = -1; solo_last_nst = -1; solo_last_1p = 0;
 cache_w = -1; cache_h = -1;
 spec_pre_on = 1;
 spec_freeze = 0;
@@ -530,13 +530,13 @@ function cache_block_params() local(i, base, scale_mul, atk_ms, rel_ms, ag_sum, 
     i += 1;
   );
 
-  // Curve-linked Auto Gain (evaluates 80Hz..10kHz perceptual loudness across Bell/Shelf/Notch; cached via ag_dirty)
+  // Curve-linked Auto Gain (evaluates 80Hz..10kHz perceptual loudness across Bell/Shelf/Notch/BPF; cached via ag_dirty)
   (g_autogain && ag_dirty) ? (
     ag_dirty = 0;
     i = 0;
     loop(g_num_bands,
       base = BAND_MEM + i * BAND_STRIDE;
-      (base[28] && (base[26] <= 2 || base[26] == 5)) ? (
+      (base[28] && (base[26] <= 2 || base[26] == 5 || base[26] == 6)) ? (
         calc_svf_to(AUTOGAIN_MEM + i * 8, base[23], base[24], base[25], base[26], base[29]);
       );
       i += 1;
@@ -551,7 +551,7 @@ function cache_block_params() local(i, base, scale_mul, atk_ms, rel_ms, ag_sum, 
       loop(g_num_bands,
         base = BAND_MEM + i * BAND_STRIDE;
         ty_b = base[26];
-        (base[28] && (ty_b <= 2 || ty_b == 5)) ? (
+        (base[28] && (ty_b <= 2 || ty_b == 5 || ty_b == 6)) ? (
           ap = AUTOGAIN_MEM + i * 8;
           st_b = base[27];
           r_ev = w_ev / max(0.000000001, ap[6]); r2 = r_ev * r_ev;
@@ -559,6 +559,10 @@ function cache_block_params() local(i, base, scale_mul, atk_ms, rel_ms, ag_sum, 
           nr = m0_b * (1.0 - r2) + m2_b; ni = (m0_b * k_b + m1_b) * r_ev;
           dr = 1.0 - r2; di = k_b * r_ev;
           msq = (nr*nr + ni*ni) / max(0.000000000001, dr*dr + di*di);
+          // BPF uses the same stage count as the main path: 24dB -> squared, 48dB -> 4th power.
+          ty_b == 6 ? (
+            base[29] == 2 ? (msq *= msq;) : base[29] == 3 ? (msq *= msq; msq *= msq;);
+          );
           st_b == 0 ? (m_ch1 *= msq; m_ch2 *= msq;) :
           (st_b == 1 || st_b == 3) ? (m_ch1 *= msq;) : (m_ch2 *= msq;);
         );
@@ -607,15 +611,40 @@ function process_1pole_hp(x, base, st_off) local(v, lp, z1) (
   x - lp;
 );
 
-function tick_solo(x, st_off) local(v3, v1, v2, ic1, ic2) (
-  ic1 = SOLO_MEM[8 + st_off]; ic2 = SOLO_MEM[9 + st_off];
+function tick_solo(x, stage, st_off) local(v3, v1, v2, ic1, ic2, idx) (
+  idx = 8 + stage * 4 + st_off;
+  ic1 = SOLO_MEM[idx]; ic2 = SOLO_MEM[idx + 1];
   v3 = x - ic2;
   v1 = SOLO_MEM[0] * ic1 + SOLO_MEM[1] * v3;
   v2 = ic2 + SOLO_MEM[1] * ic1 + SOLO_MEM[2] * v3;
   ic1 = 2.0 * v1 - ic1; ic2 = 2.0 * v2 - ic2;
   (abs(ic1) < 0.000000000000000000000001 || !(abs(ic1) < 1000000.0)) ? ic1 = 0; (abs(ic2) < 0.000000000000000000000001 || !(abs(ic2) < 1000000.0)) ? ic2 = 0;
-  SOLO_MEM[8 + st_off] = ic1; SOLO_MEM[9 + st_off] = ic2;
+  SOLO_MEM[idx] = ic1; SOLO_MEM[idx + 1] = ic2;
   SOLO_MEM[3] * x + SOLO_MEM[4] * v1 + SOLO_MEM[5] * v2;
+);
+
+// 1-pole solo tick: coefficient is SOLO_MEM[0] (from calc_svf_to with slope 0),
+// state is SOLO_MEM[24] (L) / SOLO_MEM[25] (R). Same formula as the main 1-pole path.
+// process_1pole_hp / process_1pole_lp cannot be used here: they read the coefficient from base[7].
+function tick_solo_1p(x, st, is_hp) local(v, lp, z1) (
+  z1 = SOLO_MEM[24 + st];
+  v = (x - z1) * SOLO_MEM[0];
+  lp = v + z1;
+  z1 = lp + v;
+  (abs(z1) < 0.000000000000000000000001 || !(abs(z1) < 1000000.0)) ? z1 = 0;
+  SOLO_MEM[24 + st] = z1;
+  is_hp ? (x - lp) : lp;
+);
+
+// Applies the solo filter to one channel: all SVF stages in order, then the 1-pole
+// when the slope needs one (HP/LP at 6dB uses the 1-pole only). st_off: 0 = L/Mid,
+// 2 = R/Side; p1: 0 = L 1-pole state, 1 = R 1-pole state.
+function solo_apply(x, st_off, p1) local(st) (
+  solo_is_1p ? tick_solo_1p(x, p1, s_ty_solo == 3) : (
+    st = 0;
+    loop(solo_num_st, x = tick_solo(x, st, st_off); st += 1;);
+    x;
+  );
 );
 
 function process_det(x, base) local(v3, v1, v2, ic1, ic2) (
@@ -792,20 +821,37 @@ g_bypassed ? (
   // Band Solo Listen (zero-latency isolated band monitoring; skips main EQ loop)
     sbase = BAND_MEM + sel_band * BAND_STRIDE;
     s_fc = sbase[23]; s_q = sbase[25]; s_ty = sbase[26]; s_st = sbase[27];
+    s_slp = sbase[29];
     s_ty_solo = (s_ty == 1 || s_ty == 4) ? 4 : (s_ty == 2 || s_ty == 3) ? 3 : 0;
-    (s_fc != solo_last_fc || s_q != solo_last_q || s_ty_solo != solo_last_ty) ? (
-      calc_svf_to(SOLO_MEM, s_fc, 0.0, s_q, s_ty_solo, 1);
+    // Same stage / 1-pole rules as the main path: 48dB -> 4 stages, 24dB -> 2 stages,
+    // otherwise 1 stage; HP/LP at 6dB is 1-pole only (no SVF stage). BPF never uses 1-pole.
+    solo_is_1p = (s_ty_solo == 3 || s_ty_solo == 4) && s_slp == 0;
+    solo_num_st = solo_is_1p ? 0 : (s_slp == 3 ? 4 : s_slp == 2 ? 2 : 1);
+    (s_fc != solo_last_fc || s_q != solo_last_q || s_ty_solo != solo_last_ty || s_slp != solo_last_slp) ? (
+      solo_is_1p ? calc_svf_to(SOLO_MEM, s_fc, 0.0, s_q, s_ty_solo, 0) : calc_svf_to(SOLO_MEM, s_fc, 0.0, s_q, s_ty_solo, s_slp);
       s_ty_solo == 0 ? ( SOLO_MEM[3] = 0.0; SOLO_MEM[4] = SOLO_MEM[7]; SOLO_MEM[5] = 0.0; );
-      solo_last_fc = s_fc; solo_last_q = s_q; solo_last_ty = s_ty_solo;
+      // Reset solo state only when the stage count or 1-pole use changes;
+      // fc/Q-only changes keep the state to avoid clicks. SOLO_MEM[8..25] covers
+      // the SVF stage states and the 1-pole states.
+      (solo_num_st != solo_last_nst || solo_is_1p != solo_last_1p) ? (
+        i = 8;
+        loop(18, SOLO_MEM[i] = 0; i += 1;);
+      );
+      solo_last_fc = s_fc; solo_last_q = s_q; solo_last_ty = s_ty_solo; solo_last_slp = s_slp;
+      solo_last_nst = solo_num_st; solo_last_1p = solo_is_1p;
     );
     s_inL = spl0; s_inR = spl1;
-    s_st == 0 ? ( s_L = tick_solo(s_inL, 0); s_R = tick_solo(s_inR, 2); ) :
-    s_st == 1 ? ( sm = tick_solo(0.5*(s_inL+s_inR), 0); s_L = sm; s_R = sm; ) :
-    s_st == 2 ? ( ss = tick_solo(0.5*(s_inL-s_inR), 2); s_L = ss; s_R = -ss; ) :
-    s_st == 3 ? ( s_L = tick_solo(s_inL, 0); s_R = 0; ) :
-                ( s_L = 0; s_R = tick_solo(s_inR, 2); );
+    s_st == 0 ? ( s_L = solo_apply(s_inL, 0, 0); s_R = solo_apply(s_inR, 2, 1); ) :
+    s_st == 1 ? ( sm = solo_apply(0.5*(s_inL+s_inR), 0, 0); s_L = sm; s_R = sm; ) :
+    s_st == 2 ? ( ss = solo_apply(0.5*(s_inL-s_inR), 2, 1); s_L = ss; s_R = -ss; ) :
+    s_st == 3 ? ( s_L = solo_apply(s_inL, 0, 0); s_R = 0; ) :
+                ( s_L = 0; s_R = solo_apply(s_inR, 2, 1); );
   );
 );
+
+// Output safety clamp: when the EQ is enabled, clamp the output to +/-4.0
+// (about +12 dBFS). The bypassed pass-through signal is not clamped.
+!g_bypassed ? ( s_L = max(-4.0, min(4.0, s_L)); s_R = max(-4.0, min(4.0, s_R)); );
 
 SPEC_PRE_RING[spec_wptr]  = 0.5 * (spl0 + spl1);
 SPEC_POST_RING[spec_wptr] = 0.5 * (s_L + s_R);

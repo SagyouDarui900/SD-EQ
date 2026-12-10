@@ -1,6 +1,6 @@
 # SD-EQ
 
-Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer for **REAPER (JSFX)** and **VST3 (JUCE 8 / C++20)**. Bands are added as needed, ReaEQ-style: **up to 20 bands in JSFX, up to 24 bands in VST3**, starting from **6 bands**. (JSFX is capped at 20 bands by REAPER's 256-slider limit: 20 bands × 12 sliders + 1 band-count slider + 5 globals = 246.)
+Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer for **REAPER (JSFX)** and **VST3 (JUCE 8 / C++20)**. Bands are added as needed, ReaEQ-style: **up to 20 bands in JSFX, up to 24 bands in VST3**, starting from **6 bands**. (JSFX is capped at 20 bands by REAPER's 256-slider limit: 20 bands × 12 sliders + 1 band-count slider + 5 globals = 246. VST3 has 319 parameters (24 bands × 13 + 6 globals + 1 band count). The difference of 73 is 24 per-band sidechain pre-filters (sc_flt), 48 parameters for the 4 extra bands (4 × 12), and 1 Character Mode.)
 
 ## Features
 
@@ -8,10 +8,12 @@ Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer for **REAPER (JSFX)** a
 - **8 Filter Types**: `BELL`, `LSHF` (Low Shelf), `HSHF` (High Shelf), `HPF` (High Pass), `LPF` (Low Pass), `NTCH` (Notch), `BPF` (Band Pass), `APF` (All Pass).
 - **Selectable Slopes**: `6 / 12 / 24 / 48 dB/oct` (JSFX) and `6 / 12 / 18 / 24 / 36 / 48 dB/oct` (VST3) for HPF and LPF.
 - **TPT SVF DSP with Decramping**: Zavalishin trapezoidal State Variable Filter topology with `sin(ω0)/ω0` Q decramping near Nyquist, ~5 ms parameter smoothing, and **zero latency**.
+- **Output Safety Clamp**: When the EQ is enabled, the output is safety-clamped to ±4.0 (about +12 dBFS).
 - **Per-Band Dynamic EQ**: Threshold, Range, Attack, Release, Internal / External Sidechain (`ch 3/4`), and Sidechain Pre-Filters (`Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz` in VST3).
 - **Stereo / M-S Processing**: Independent `Stereo`, `Mid`, `Side`, `Left`, and `Right` routing per band.
 - **Real-Time Analyzer & Metering**: Pre/Post FFT spectrum with Cut/Boost delta fills, `FRZ` (Freeze), selectable Tilt (`+4.5 dB`, `+3.0 dB`, `0 dB`), Envelope Scope, and `L/R` / `dM/dS` meters.
 - **Global Controls**: Output Gain, Gain Scale, Auto Gain, Bypass, Character Mode (`CLN` / `SBT` / `WRM` in VST3), A/B Compare (VST3), and 13 Factory Presets.
+- **Auto Gain**: Evaluates 24 logarithmically spaced points from 80 Hz to 10 kHz; HP/LP bands are excluded from the evaluation; compensation is limited to ±12 dB. Only static gain is evaluated — gain changes from Dynamic EQ are not included in Auto Gain.
 
 ## Repository Structure
 

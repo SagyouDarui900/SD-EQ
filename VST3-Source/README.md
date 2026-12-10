@@ -2,6 +2,8 @@
 
 Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer built with **JUCE 8** and **C++20**. Bands are added as needed, ReaEQ-style: **up to 24 bands**, starting from **6 bands**. (The JSFX version is capped at 20 bands by REAPER's 256-slider limit.)
 
+VST3 has 319 parameters, while the JSFX version has 246 sliders. The difference of 73 comes from the per-band sidechain pre-filter (sc_flt, 24), Character Mode (1), and the 4 extra bands (48).
+
 ## Prerequisites
 
 - **CMake** 3.22 or later
