@@ -7,7 +7,8 @@ Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer for **REAPER (JSFX)** a
 - **Dynamic Band Count**: Up to 20 bands (JSFX) / 24 bands (VST3), starting from 6 bands. Frequency (`20 Hz` – Nyquist-safe clamped), Gain (`±24 dB`), Q (`0.15` – `12.0`), Bypass/Enable, and Band Solo.
 - **8 Filter Types**: `BELL`, `LSHF` (Low Shelf), `HSHF` (High Shelf), `HPF` (High Pass), `LPF` (Low Pass), `NTCH` (Notch), `BPF` (Band Pass), `APF` (All Pass).
 - **Selectable Slopes**: `6 / 12 / 24 / 48 dB/oct` (JSFX) and `6 / 12 / 18 / 24 / 36 / 48 dB/oct` (VST3) for HPF and LPF.
-- **TPT SVF DSP with Decramping**: Zavalishin trapezoidal State Variable Filter topology with `sin(ω0)/ω0` Q decramping near Nyquist, ~5 ms parameter smoothing, and **zero latency**.
+- **Slope Cascade (by design)**: The 24 dB and 48 dB slopes repeat same-Q stages (2 stages for 24 dB, 4 stages for 48 dB). Attenuation at the cutoff frequency is −6 dB at 24 dB and −12 dB at 48 dB, unlike a Butterworth alignment (−3 dB).
+- **TPT SVF DSP with Decramping**: Zavalishin trapezoidal State Variable Filter topology with `sin(ω0)/ω0` Q decramping near Nyquist, ~5 ms parameter smoothing, and **zero latency**. Decramping applies to Bell, Shelf, Notch, Band Pass, and All Pass. It does not apply to HPF and LPF by design: applying it would lower their Q too much at high frequencies, so their effective Q rises at high frequencies.
 - **Output Safety Clamp**: When the EQ is enabled, the output is safety-clamped to ±4.0 (about +12 dBFS).
 - **Per-Band Dynamic EQ**: Threshold, Range, Attack, Release, Internal / External Sidechain (`ch 3/4`), and Sidechain Pre-Filters (`Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz` in VST3).
 - **Stereo / M-S Processing**: Independent `Stereo`, `Mid`, `Side`, `Left`, and `Right` routing per band.
