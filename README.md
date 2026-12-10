@@ -27,6 +27,7 @@ SD-EQ/
 │   ├── Source/             # C++20 DSP & JUCE UI source files
 │   └── Resources/Fonts/    # Bundled SIL OFL 1.1 fonts (Audiowide, Share Tech Mono)
 ├── LICENSE                 # MIT License
+├── LICENSE-GPLv3.txt       # GNU General Public License v3 (VST3 binary distribution)
 └── README.md
 ```
 
@@ -59,5 +60,6 @@ When `COPY_PLUGIN_AFTER_BUILD` is enabled (default), the built `SD-EQ.vst3` is a
 ## License
 
 - **Code**: [MIT License](LICENSE)
+- **VST3 Binary**: The VST3 binary built with JUCE 8 is distributed under the terms of the **GNU General Public License v3** (see [LICENSE-GPLv3.txt](LICENSE-GPLv3.txt)). The source code is publicly available at https://github.com/SagyouDarui900/SD-EQ.
 - **Bundled Fonts**: `Audiowide` and `Share Tech Mono` are licensed under the **SIL Open Font License 1.1** (see `VST3-Source/Resources/Fonts/`).
 - **JUCE 8** (required separately to build VST3): Subject to JUCE's licensing terms.

@@ -34,6 +34,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist
           Copy-Item -Path "build/SD_EQ_artefacts/Release/VST3/SD-EQ.vst3" -Destination "dist/SD-EQ.vst3" -Recurse
           Copy-Item -Path "LICENSE" -Destination "dist/LICENSE"
+          Copy-Item -Path "LICENSE-GPLv3.txt" -Destination "dist/LICENSE-GPLv3.txt"
           New-Item -ItemType Directory -Force -Path dist/JSFX
           Copy-Item -Path "JSFX/SD-EQ.jsfx" -Destination "dist/JSFX/SD-EQ.jsfx"
           Copy-Item -Path "JSFX/SD-EQ.jsfx.rpl" -Destination "dist/JSFX/SD-EQ.jsfx.rpl"
