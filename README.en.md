@@ -1,0 +1,173 @@
+# SD-EQ
+
+[日本語](README.md) | [English](README.en.md)
+
+SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a VST3. Bands are added as needed. The initial band count is 6, with up to 20 bands in JSFX and up to 24 bands in VST3.
+
+- Format: JSFX, VST3
+- Supported OS: Windows (VST3 build and distributed binary), any environment where REAPER runs (JSFX)
+- Framework: JUCE 8 (VST3), C++20
+- Version: 1.1.4
+- License: Source code under the MIT License. The VST3 binary built with JUCE 8 is distributed under the GNU General Public License v3.
+
+## Features
+
+- **Band count**: Initial 6 bands. JSFX supports up to 20 bands, VST3 supports up to 24 bands. The JSFX limit comes from REAPER's 256-slider limit: 20 bands x 12 sliders + 1 band-count slider + 5 globals = 246 sliders. VST3 has 319 parameters (24 bands x 13 + 6 globals + 1 band count).
+- **8 filter types**: `BELL`, `LSHF` (Low Shelf), `HSHF` (High Shelf), `HPF` (High Pass), `LPF` (Low Pass), `NTCH` (Notch), `BPF` (Band Pass), `APF` (All Pass).
+- **Slope selection**: HPF and LPF slopes are `6 / 12 / 24 / 48 dB/oct` in JSFX and `6 / 12 / 18 / 24 / 36 / 48 dB/oct` in VST3.
+- **Slope cascade (by design)**: The 24 dB and 48 dB slopes repeat same-Q stages (2 stages for 24 dB, 4 stages for 48 dB). Attenuation at the cutoff frequency is -6 dB at 24 dB and -12 dB at 48 dB, unlike a Butterworth alignment (-3 dB).
+- **TPT SVF DSP with decramping**: Uses Zavalishin's trapezoidal State Variable Filter topology. Q is decramped near Nyquist with `sin(ω0)/ω0`. Parameter smoothing is about 5 ms, and latency is 0. Decramping applies to Bell, Shelf, Notch, Band Pass, and All Pass. It does not apply to HPF and LPF: applying it would lower their Q too much at high frequencies, so their effective Q rises at high frequencies.
+- **Output safety clamp**: When the EQ is enabled, the output is clamped to ±4.0 (about +12 dBFS).
+- **Per-band dynamic EQ**: Threshold, Range, Attack, Release, internal / external sidechain (channels 3/4), and sidechain pre-filters (in VST3: `Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz`).
+- **Stereo / M-S processing**: Each band routes to `Stereo`, `Mid`, `Side`, `Left`, or `Right`.
+- **Real-time analyzer and metering**: Pre/post FFT spectrum with cut/boost delta fills, `FRZ` (Freeze), tilt selection (`+4.5 dB`, `+3.0 dB`, `0 dB`), envelope scope, and `L/R` / `dM/dS` meters.
+- **Global controls**: Output Gain, Gain Scale, Auto Gain, Bypass, Character Mode (`CLN` / `SBT` / `WRM` in VST3), A/B Compare (VST3), and 13 factory presets.
+- **Auto Gain**: Evaluates 24 logarithmically spaced points from 80 Hz to 10 kHz. HP/LP bands are excluded from the evaluation. Compensation is limited to ±12 dB. Only static gain is evaluated; gain changes from dynamic EQ are not included.
+- **UI**: Uses the Audiowide and Share Tech Mono fonts. Colors use a fixed Light / Orange palette. There is no theme switch.
+
+## Glossary
+
+- **Parametric EQ**: An equalizer that adjusts a band by frequency, gain, and Q.
+- **Dynamic EQ**: An equalizer whose gain changes with the level of the input signal. It changes gain only for signals above a threshold.
+- **SVF**: State Variable Filter. A filter structure that produces low-pass, high-pass, band-pass, and notch outputs from one structure.
+- **TPT**: Topology-Preserving Transform. A design method that converts an analog circuit to a digital filter while keeping the circuit structure.
+- **Decramping**: A correction that keeps Q from rising too much near the Nyquist frequency.
+- **Sidechain**: A signal, separate from the signal being processed, that triggers the processing. An external sidechain uses the signal sent to channels 3/4.
+- **M-S**: Mid/Side processing. The signal is split into Mid (sum of left and right) and Side (difference of left and right) and processed separately.
+- **Auto Gain**: A function that adjusts output gain automatically to compensate for volume changes caused by the EQ.
+- **A/B compare**: A function that switches between two setting slots, A and B, to compare them. Switching does not send automation notifications to the host.
+- **Tilt**: A setting that corrects the slope of the spectrum display. It sets how much the display is lowered as frequency rises.
+- **Freeze (FRZ)**: A function that stops spectrum display updates and keeps the current display.
+
+## Usage
+
+### JSFX installation
+
+1. Copy `JSFX/SD-EQ.jsfx` into your REAPER `Effects` folder (for example `%APPDATA%\REAPER\Effects\SD-Series\SD-EQ.jsfx` on Windows).
+2. To use the factory presets, open `SD-EQ` in REAPER, click the `+` button next to the preset dropdown, select **Import preset library (.rpl)...**, and load `JSFX/SD-EQ.jsfx.rpl`.
+3. To use an external sidechain, route another track's send to channels `3/4` on the track running `SD-EQ`.
+
+### VST3 installation
+
+1. Download `SD-EQ-Windows-x64.zip` from the Releases page.
+2. Copy `SD-EQ.vst3` from the zip to `C:\Program Files\Common Files\VST3\`.
+3. Restart the DAW and load `SD-EQ` from the plugin list.
+
+### Screen operations
+
+- Double-click an empty area on the graph to activate the next unused band as a `BELL` filter. If no unused band exists, a new band is added instead (up to the limit).
+- Use the `+` / `-` buttons after the band buttons to add a band or remove the selected band.
+- Right-click a graph node, a `B1–B20` button, or a `MODE` button to switch stereo / M-S mode, filter type, or slope.
+- Turn the mouse wheel on a graph node to adjust `Q`.
+- Drag a knob or use the mouse wheel on it to change its value. Double-click a knob to return it to its initial value. Alt+click, or Shift+double-click, opens direct numeric input.
+- The `A` / `B` button in the header switches between setting slots A and B. Switching does not send automation notifications to the host. Right-click the button to show a menu that copies the current slot's settings to the other slot.
+
+## Parameters
+
+In parameter IDs, `bN` is the band number (1-24 in VST3, 1-20 in JSFX). `type`, `stereo`, and `slope` options are specified by number.
+
+### Per-band parameters (same for each band)
+
+| Parameter ID | Display name | Range / options | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `bN_freq` | Band N Freq | 20-20000 Hz | Bands 1-12: 30, 60, 120, 250, 500, 1000, 2000, 3500, 5000, 8000, 12000, 16000 Hz. Bands 13-24: 1000 Hz | Band center frequency |
+| `bN_gain` | Band N Gain | ±18.0 dB | 0.0 dB | Band gain |
+| `bN_q` | Band N Q | 0.20-12.0 | 0.71 | Band Q (the reciprocal of bandwidth) |
+| `bN_type` | Band N Type | 0=BELL, 1=LSHF, 2=HSHF, 3=HPF, 4=LPF, 5=NTCH, 6=BPF, 7=APF | Band 1: LSHF, band 12: HSHF, others: BELL | Filter type |
+| `bN_stereo` | Band N Stereo | 0=Stereo, 1=Mid, 2=Side, 3=Left, 4=Right | Stereo | Channels the band processes |
+| `bN_active` | Band N Active | On / off | Bands 1-6: on, bands 7-12: off, bands 13-24: on | Band enabled / disabled |
+| `bN_slope` | Band N Slope | VST3: 0=6, 1=12, 2=24, 3=48, 4=18, 5=36 dB/oct. JSFX: 0=6, 1=12, 2=24, 3=48 dB/oct | 12 dB/oct | HPF / LPF slope. Not used for Bell, Shelf, Notch, BPF, or APF |
+| `bN_dyn_rng` | Band N Dyn Range | ±18.0 dB | 0.0 dB | Maximum gain change of dynamic EQ |
+| `bN_dyn_thr` | Band N Dyn Thresh | -48.0-0.0 dB | -18.0 dB | Threshold at which dynamic EQ starts |
+| `bN_dyn_atk` | Band N Dyn Attack | 1.0-100.0 ms | 10.0 ms | Dynamic EQ attack time |
+| `bN_dyn_rel` | Band N Dyn Release | 10.0-1000.0 ms | 80.0 ms | Dynamic EQ release time |
+| `bN_ext_sc` | Band N Ext SC | Off=internal, on=external (channels 3/4) | Off | Detection signal for dynamic EQ |
+| `bN_sc_flt` | Band N SC Filter | 0=Full, 1=Sub <120Hz, 2=Low <250Hz, 3=Mid 250Hz-4k, 4=High >4kHz, 5=De-Ess >6kHz | Full | Pre-filter for the sidechain detection signal (VST3 only) |
+
+### Global parameters
+
+| Parameter ID | Display name | Range / options | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `out_gain` | Output Gain | ±24.0 dB | 0.0 dB | Output gain |
+| `scale` | Gain Scale | 50-200 % | 100 % | Multiplier applied to all band gains |
+| `bypass` | Bypass | On / off | Off | Bypass for the whole plugin |
+| `band_solo` | Band Solo | On / off | Off | Solo that plays only the selected band |
+| `auto_gain` | Auto Gain | On / off | Off | Automatic compensation for EQ volume changes |
+| `char_mode` | Character Mode | 0=CLN, 1=SBT, 2=WRM | CLN | Character mode for tone (VST3 only) |
+| `num_bands` | Number of Bands | 1-24 (1-20 in JSFX) | 6 | Number of bands processed |
+
+## Factory Presets
+
+The 13 factory presets in the JSFX preset library (`JSFX/SD-EQ.jsfx.rpl`). VST3 presets are loaded through the DAW's preset function.
+
+| No. | Name |
+| :--- | :--- |
+| 01 | INIT (FLAT) |
+| 02 | VOCAL CLEAN |
+| 03 | VOCAL DE-ESS |
+| 04 | KICK PUNCH |
+| 05 | KICK TIGHT |
+| 06 | SNARE CRACK |
+| 07 | BASS SOLID |
+| 08 | BASS DYN SUB |
+| 09 | A.GUITAR AIR |
+| 10 | E.GUITAR FIT |
+| 11 | PIANO CLEAR |
+| 12 | DRUM BUS GLUE |
+| 13 | MASTER TIGHT |
+
+## Installation and Build
+
+### VST3 build (Windows / Visual Studio 2022)
+
+Requirements:
+
+- CMake 3.22 or later
+- Visual Studio 2022 (with the C++ desktop development workload) or Build Tools for Visual Studio 2022
+- Git (to fetch JUCE 8)
+
+Steps:
+
+```powershell
+cd VST3-Source
+git clone --depth 1 https://github.com/juce-framework/JUCE.git JUCE
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release -- /nr:false /m:1
+```
+
+When `COPY_PLUGIN_AFTER_BUILD` is enabled (the default), the built `SD-EQ.vst3` is copied to `C:\Program Files\Common Files\VST3\` automatically. Build artifacts are created under `build/SD_EQ_artefacts/Release/VST3/`.
+
+### JSFX use
+
+No build is needed. Copy `JSFX/SD-EQ.jsfx` to the REAPER `Effects` folder. See "JSFX installation" under Usage.
+
+### Tests
+
+This repository defines no test targets. A successful VST3 build is the check.
+
+## Directory Structure
+
+```text
+SD-EQ/
+├── JSFX/
+│   ├── SD-EQ.jsfx          # REAPER JSFX plugin
+│   └── SD-EQ.jsfx.rpl      # REAPER preset library (13 factory presets)
+├── VST3-Source/
+│   ├── CMakeLists.txt      # CMake configuration (VST3 target)
+│   ├── Source/             # C++20 DSP and JUCE UI source files
+│   ├── Resources/Fonts/    # Bundled fonts (SIL OFL 1.1: Audiowide, Share Tech Mono)
+│   └── README.md           # Guide to the VST3 source
+├── .github/workflows/
+│   └── build.yml           # Windows build and Release workflow
+├── LICENSE                 # MIT License
+├── LICENSE-GPLv3.txt       # GNU General Public License v3 (VST3 binary distribution)
+├── README.md               # This file (Japanese)
+└── README.en.md            # English README
+```
+
+## License
+
+- **Source code**: [MIT License](LICENSE).
+- **VST3 binary**: The VST3 binary built with JUCE 8 is distributed under the [GNU General Public License v3](LICENSE-GPLv3.txt). Source code is public at https://github.com/SagyouDarui900/SD-EQ.
+- **Bundled fonts**: `Audiowide` and `Share Tech Mono` are distributed under the **SIL Open Font License 1.1** (see `Audiowide-OFL.txt` and `ShareTechMono-OFL.txt` in `VST3-Source/Resources/Fonts/`).
+- **JUCE 8** (required separately to build VST3): Subject to JUCE's licensing terms.

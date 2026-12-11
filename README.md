@@ -1,53 +1,132 @@
 # SD-EQ
 
-Dynamic-Band Zero-Latency Parametric & Dynamic Equalizer for **REAPER (JSFX)** and **VST3 (JUCE 8 / C++20)**. Bands are added as needed, ReaEQ-style: **up to 20 bands in JSFX, up to 24 bands in VST3**, starting from **6 bands**. (JSFX is capped at 20 bands by REAPER's 256-slider limit: 20 bands × 12 sliders + 1 band-count slider + 5 globals = 246. VST3 has 319 parameters (24 bands × 13 + 6 globals + 1 band count). The difference of 73 is 24 per-band sidechain pre-filters (sc_flt), 48 parameters for the 4 extra bands (4 × 12), and 1 Character Mode.)
+[日本語](README.md) | [English](README.en.md)
 
-## Features
+SD-EQ は、REAPER 用 JSFX と VST3 の両方で動作するパラメトリック・ダイナミックイコライザーです。バンドは必要に応じて追加します。初期バンド数は 6、JSFX は最大 20 バンド、VST3 は最大 24 バンドです。
 
-- **Dynamic Band Count**: Up to 20 bands (JSFX) / 24 bands (VST3), starting from 6 bands. Frequency (`20 Hz` – Nyquist-safe clamped), Gain (`±24 dB`), Q (`0.15` – `12.0`), Bypass/Enable, and Band Solo.
-- **8 Filter Types**: `BELL`, `LSHF` (Low Shelf), `HSHF` (High Shelf), `HPF` (High Pass), `LPF` (Low Pass), `NTCH` (Notch), `BPF` (Band Pass), `APF` (All Pass).
-- **Selectable Slopes**: `6 / 12 / 24 / 48 dB/oct` (JSFX) and `6 / 12 / 18 / 24 / 36 / 48 dB/oct` (VST3) for HPF and LPF.
-- **Slope Cascade (by design)**: The 24 dB and 48 dB slopes repeat same-Q stages (2 stages for 24 dB, 4 stages for 48 dB). Attenuation at the cutoff frequency is −6 dB at 24 dB and −12 dB at 48 dB, unlike a Butterworth alignment (−3 dB).
-- **TPT SVF DSP with Decramping**: Zavalishin trapezoidal State Variable Filter topology with `sin(ω0)/ω0` Q decramping near Nyquist, ~5 ms parameter smoothing, and **zero latency**. Decramping applies to Bell, Shelf, Notch, Band Pass, and All Pass. It does not apply to HPF and LPF by design: applying it would lower their Q too much at high frequencies, so their effective Q rises at high frequencies.
-- **Output Safety Clamp**: When the EQ is enabled, the output is safety-clamped to ±4.0 (about +12 dBFS).
-- **Per-Band Dynamic EQ**: Threshold, Range, Attack, Release, Internal / External Sidechain (`ch 3/4`), and Sidechain Pre-Filters (`Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz` in VST3).
-- **Stereo / M-S Processing**: Independent `Stereo`, `Mid`, `Side`, `Left`, and `Right` routing per band.
-- **Real-Time Analyzer & Metering**: Pre/Post FFT spectrum with Cut/Boost delta fills, `FRZ` (Freeze), selectable Tilt (`+4.5 dB`, `+3.0 dB`, `0 dB`), Envelope Scope, and `L/R` / `dM/dS` meters.
-- **Global Controls**: Output Gain, Gain Scale, Auto Gain, Bypass, Character Mode (`CLN` / `SBT` / `WRM` in VST3), A/B Compare (VST3), and 13 Factory Presets.
-- **Auto Gain**: Evaluates 24 logarithmically spaced points from 80 Hz to 10 kHz; HP/LP bands are excluded from the evaluation; compensation is limited to ±12 dB. Only static gain is evaluated — gain changes from Dynamic EQ are not included in Auto Gain.
+- フォーマット: JSFX、VST3
+- 対応 OS: Windows（VST3 のビルドと配布バイナリ）、REAPER が動作する環境（JSFX）
+- フレームワーク: JUCE 8（VST3）、C++20
+- バージョン: 1.1.4
+- ライセンス: 本体コードは MIT ライセンス。JUCE 8 でビルドした VST3 バイナリは GNU General Public License v3 で配布します。
 
-## Repository Structure
+## 主な機能
 
-```text
-SD-EQ/
-├── JSFX/
-│   ├── SD-EQ.jsfx          # REAPER JSFX plugin
-│   └── SD-EQ.jsfx.rpl      # REAPER preset library (13 factory presets)
-├── VST3-Source/
-│   ├── CMakeLists.txt      # CMake configuration (VST3 target)
-│   ├── Source/             # C++20 DSP & JUCE UI source files
-│   └── Resources/Fonts/    # Bundled SIL OFL 1.1 fonts (Audiowide, Share Tech Mono)
-├── LICENSE                 # MIT License
-├── LICENSE-GPLv3.txt       # GNU General Public License v3 (VST3 binary distribution)
-└── README.md
-```
+- **バンド数の変更**: 初期 6 バンド。JSFX は最大 20 バンド、VST3 は最大 24 バンドです。JSFX の上限は、REAPER の 256 スライダー制限によります。20 バンド × 12 スライダー + バンド数スライダー 1 個 + グローバル 5 個 = 246 スライダーです。VST3 は 319 パラメータです（24 バンド × 13 + グローバル 6 個 + バンド数 1 個）。
+- **8 種類のフィルタタイプ**: `BELL`、`LSHF`（ローシェルフ）、`HSHF`（ハイシェルフ）、`HPF`（ハイパス）、`LPF`（ローパス）、`NTCH`（ノッチ）、`BPF`（バンドパス）、`APF`（オールパス）。
+- **スロープの選択**: HPF と LPF のスロープは、JSFX が `6 / 12 / 24 / 48 dB/oct`、VST3 が `6 / 12 / 18 / 24 / 36 / 48 dB/oct` です。
+- **スロープのカスケード（仕様）**: 24 dB と 48 dB のスロープは、同じ Q の段を繰り返します（24 dB は 2 段、48 dB は 4 段）。カットオフ周波数での減衰は、24 dB で −6 dB、48 dB で −12 dB です。バターワース特性（−3 dB）とは異なります。
+- **TPT SVF DSP とデクランピング**: Zavalishin の台形型ステート・バリアブル・フィルタ（SVF）を使います。ナイキスト周波数付近では `sin(ω0)/ω0` による Q のデクランピングを行います。パラメータの平滑化は約 5 ms、レイテンシは 0 です。デクランピングは Bell、Shelf、Notch、Band Pass、All Pass に適用します。HPF と LPF には適用しません。適用すると高域での Q が下がりすぎるためです。そのため HPF と LPF の実効 Q は高域で上がります。
+- **出力の安全クランプ**: EQ が有効な場合、出力は ±4.0（約 +12 dBFS）にクランプします。
+- **バンドごとのダイナミック EQ**: しきい値、レンジ、アタック、リリース、内部サイドチェイン / 外部サイドチェイン（チャンネル 3/4）、サイドチェイン・プリフィルタ（VST3 では `Full`、`Sub <120Hz`、`Low <250Hz`、`Mid 250Hz-4k`、`High >4kHz`、`De-Ess >6kHz`）を設定できます。
+- **ステレオ / M-S 処理**: バンドごとに `Stereo`、`Mid`、`Side`、`Left`、`Right` のルーティングを選べます。
+- **リアルタイムアナライザとメーター**: プリ / ポスト FFT スペクトラム（カット / ブーストの差分表示）、`FRZ`（フリーズ）、チルト選択（`+4.5 dB`、`+3.0 dB`、`0 dB`）、エンベロープスコープ、`L/R` / `dM/dS` メーターを備えます。
+- **グローバル制御**: Output Gain、Gain Scale、Auto Gain、Bypass、Character Mode（VST3 では `CLN` / `SBT` / `WRM`）、A/B 比較（VST3）、13 個のファクトリープリセット。
+- **Auto Gain**: 80 Hz から 10 kHz までの対数間隔 24 点で評価します。HP/LP バンドは評価から除外します。補償は ±12 dB に制限します。静的なゲインだけを評価し、ダイナミック EQ によるゲイン変化は含みません。
+- **UI**: Audiowide と Share Tech Mono のフォントを使います。配色は Light / Orange 固定パレットです。テーマ切替はありません。
 
-## Installation & Usage
+## 用語説明
 
-### 1. REAPER JSFX
+- **パラメトリック EQ**: 周波数、ゲイン、Q を指定して帯域を調整するイコライザーです。
+- **ダイナミック EQ**: 入力信号のレベルに応じてゲインが変わるイコライザーです。しきい値を超えた信号に対してだけゲインを変えます。
+- **SVF**: ステート・バリアブル・フィルタ。ローパス、ハイパス、バンドパス、ノッチの出力を 1 つの構造から得るフィルタです。
+- **TPT**: トポロジー保存変換（Topology-Preserving Transform）。アナログ回路の構造を保ったままデジタルフィルタへ変換する設計方法です。
+- **デクランピング**: ナイキスト周波数付近で Q が上がりすぎないよう、Q を補正する処理です。
+- **サイドチェイン**: 処理のトリガーにする、処理対象とは別の信号です。外部サイドチェインではチャンネル 3/4 に送られた信号を使います。
+- **M-S**: Mid（左右の和）と Side（左右の差）に分けて処理する方式です。
+- **Auto Gain**: EQ による音量変化を補償するため、出力ゲインを自動で調整する機能です。
+- **A/B 比較**: 2 つの設定スロット A と B を切り替えて比較する機能です。切り替えはホストへのオートメーション通知を行いません。
+- **チルト**: スペクトラム表示の傾きを補正する設定です。周波数が上がるにつれて表示を下げる量を決めます。
+- **フリーズ（FRZ）**: スペクトラム表示の更新を止めて、現在の表示を保持する機能です。
 
-1. Copy `JSFX/SD-EQ.jsfx` into your REAPER `Effects` folder (e.g. `%APPDATA%\REAPER\Effects\SD-Series\SD-EQ.jsfx` on Windows).
-2. *(Optional)* To import the factory presets, open `SD-EQ` in REAPER, click the `+` button next to the preset dropdown, select **Import preset library (.rpl)...**, and load `JSFX/SD-EQ.jsfx.rpl`.
-3. **External Sidechain**: Route another track's send to channels `3/4` on the track running `SD-EQ`.
-4. **Quick Controls**:
-   - **Double-click** an empty area on the graph to activate the next inactive band as a `BELL` filter. If no inactive band exists, a new band is added instead (up to 20 bands).
-   - Click the **`+`** / **`−`** buttons after the band buttons to add a band or remove the selected band.
-   - **Right-click** any graph node, `B1–B20` button, or `MODE` button to quickly switch Stereo/M-S mode, Filter Type, or Slope.
-   - **Mouse wheel** on a graph node adjusts `Q`.
+## 操作方法
 
-### 2. VST3 Build (Windows / Visual Studio 2022)
+### JSFX のインストール
 
-See [`VST3-Source/README.md`](VST3-Source/README.md) for full build instructions.
+1. `JSFX/SD-EQ.jsfx` を REAPER の `Effects` フォルダへコピーします（Windows では `%APPDATA%\REAPER\Effects\SD-Series\SD-EQ.jsfx` など）。
+2. ファクトリープリセットを使う場合は、REAPER で `SD-EQ` を開き、プリセットドロップダウン横の `+` ボタンをクリックして **Import preset library (.rpl)...** を選び、`JSFX/SD-EQ.jsfx.rpl` を読み込みます。
+3. 外部サイドチェインを使う場合は、別トラックのセンドを、`SD-EQ` が動作するトラックのチャンネル `3/4` へ送ります。
+
+### VST3 のインストール
+
+1. Releases ページから `SD-EQ-Windows-x64.zip` をダウンロードします。
+2. zip 内の `SD-EQ.vst3` を `C:\Program Files\Common Files\VST3\` へコピーします。
+3. DAW を再起動し、プラグイン一覧から `SD-EQ` を読み込みます。
+
+### 画面操作
+
+- グラフの空き領域をダブルクリックすると、次に使われていないバンドが `BELL` として有効になります。使われていないバンドがない場合は、新しいバンドを追加します（上限まで）。
+- バンドボタンの後にある `+` / `−` ボタンで、バンドの追加と選択中バンドの削除を行います。
+- グラフのノード、`B1–B20` ボタン、`MODE` ボタンを右クリックすると、ステレオ / M-S モード、フィルタタイプ、スロープを切り替えます。
+- グラフのノード上でマウスホイールを回すと、`Q` を調整します。
+- ノブのドラッグとホイールで値を変更します。ノブをダブルクリックすると初期値に戻ります。Alt + クリック、または Shift + ダブルクリックで数値を直接入力します。
+- ヘッダーの `A` / `B` ボタンで、設定スロット A と B を切り替えます。切り替えはホストへのオートメーション通知を行いません。ボタンを右クリックすると、現在のスロットの設定をもう一方のスロットへコピーするメニューを表示します。
+
+## パラメータ一覧
+
+パラメータ ID の `bN` はバンド番号（VST3 は 1〜24、JSFX は 1〜20）です。`type`、`stereo`、`slope` の選択肢は番号で指定します。
+
+### バンドパラメータ（各バンド共通）
+
+| パラメータ ID | 表示名 | 範囲・選択肢 | 初期値 | 説明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `bN_freq` | Band N Freq | 20〜20000 Hz | バンド 1〜12: 30、60、120、250、500、1000、2000、3500、5000、8000、12000、16000 Hz。バンド 13〜24: 1000 Hz | バンドの中心周波数 |
+| `bN_gain` | Band N Gain | ±18.0 dB | 0.0 dB | バンドのゲイン |
+| `bN_q` | Band N Q | 0.20〜12.0 | 0.71 | バンドの Q（帯域幅の逆数に相当する値） |
+| `bN_type` | Band N Type | 0=BELL、1=LSHF、2=HSHF、3=HPF、4=LPF、5=NTCH、6=BPF、7=APF | バンド 1: LSHF、バンド 12: HSHF、それ以外: BELL | フィルタタイプ |
+| `bN_stereo` | Band N Stereo | 0=Stereo、1=Mid、2=Side、3=Left、4=Right | Stereo | バンドの処理対象チャンネル |
+| `bN_active` | Band N Active | オン / オフ | バンド 1〜6: オン、バンド 7〜12: オフ、バンド 13〜24: オン | バンドの有効 / 無効 |
+| `bN_slope` | Band N Slope | VST3: 0=6、1=12、2=24、3=48、4=18、5=36 dB/oct。JSFX: 0=6、1=12、2=24、3=48 dB/oct | 12 dB/oct | HPF / LPF のスロープ。BELL、Shelf、Notch、BPF、APF では使いません |
+| `bN_dyn_rng` | Band N Dyn Range | ±18.0 dB | 0.0 dB | ダイナミック EQ のゲイン変化量の上限 |
+| `bN_dyn_thr` | Band N Dyn Thresh | −48.0〜0.0 dB | −18.0 dB | ダイナミック EQ が動作するしきい値 |
+| `bN_dyn_atk` | Band N Dyn Attack | 1.0〜100.0 ms | 10.0 ms | ダイナミック EQ のアタック時間 |
+| `bN_dyn_rel` | Band N Dyn Release | 10.0〜1000.0 ms | 80.0 ms | ダイナミック EQ のリリース時間 |
+| `bN_ext_sc` | Band N Ext SC | オフ=内部、オン=外部（チャンネル 3/4） | オフ | ダイナミック EQ の検出信号の選択 |
+| `bN_sc_flt` | Band N SC Filter | 0=Full、1=Sub <120Hz、2=Low <250Hz、3=Mid 250Hz-4k、4=High >4kHz、5=De-Ess >6kHz | Full | サイドチェイン検出信号のプリフィルタ（VST3 のみ） |
+
+### グローバルパラメータ
+
+| パラメータ ID | 表示名 | 範囲・選択肢 | 初期値 | 説明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `out_gain` | Output Gain | ±24.0 dB | 0.0 dB | 出力ゲイン |
+| `scale` | Gain Scale | 50〜200 % | 100 % | 全バンドのゲインにかける倍率 |
+| `bypass` | Bypass | オン / オフ | オフ | プラグイン全体のバイパス |
+| `band_solo` | Band Solo | オン / オフ | オフ | 選択中バンドだけを聴くソロ |
+| `auto_gain` | Auto Gain | オン / オフ | オフ | EQ による音量変化の自動補償 |
+| `char_mode` | Character Mode | 0=CLN、1=SBT、2=WRM | CLN | 音色のキャラクターモード（VST3 のみ） |
+| `num_bands` | Number of Bands | 1〜24（JSFX は 1〜20） | 6 | 処理するバンド数 |
+
+## プリセット一覧
+
+JSFX のプリセットライブラリ（`JSFX/SD-EQ.jsfx.rpl`）に含まれる 13 個のファクトリープリセットです。VST3 のプリセットは DAW のプリセット機能で読み込みます。
+
+| 番号 | 名前 |
+| :--- | :--- |
+| 01 | INIT (FLAT) |
+| 02 | VOCAL CLEAN |
+| 03 | VOCAL DE-ESS |
+| 04 | KICK PUNCH |
+| 05 | KICK TIGHT |
+| 06 | SNARE CRACK |
+| 07 | BASS SOLID |
+| 08 | BASS DYN SUB |
+| 09 | A.GUITAR AIR |
+| 10 | E.GUITAR FIT |
+| 11 | PIANO CLEAR |
+| 12 | DRUM BUS GLUE |
+| 13 | MASTER TIGHT |
+
+## インストールとビルド
+
+### VST3 のビルド（Windows / Visual Studio 2022）
+
+必要なもの：
+
+- CMake 3.22 以降
+- Visual Studio 2022（C++ デスクトップ開発ワークロードを含むもの）または Build Tools for Visual Studio 2022
+- Git（JUCE 8 の取得に使います）
+
+手順：
 
 ```powershell
 cd VST3-Source
@@ -56,11 +135,39 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release -- /nr:false /m:1
 ```
 
-When `COPY_PLUGIN_AFTER_BUILD` is enabled (default), the built `SD-EQ.vst3` is automatically copied to `C:\Program Files\Common Files\VST3\`.
+`COPY_PLUGIN_AFTER_BUILD` が有効な場合（既定で有効）、ビルドした `SD-EQ.vst3` は `C:\Program Files\Common Files\VST3\` へ自動でコピーします。ビルド成果物は `build/SD_EQ_artefacts/Release/VST3/` に作ります。
 
-## License
+### JSFX の利用
 
-- **Code**: [MIT License](LICENSE)
-- **VST3 Binary**: The VST3 binary built with JUCE 8 is distributed under the terms of the **GNU General Public License v3** (see [LICENSE-GPLv3.txt](LICENSE-GPLv3.txt)). The source code is publicly available at https://github.com/SagyouDarui900/SD-EQ.
-- **Bundled Fonts**: `Audiowide` and `Share Tech Mono` are licensed under the **SIL Open Font License 1.1** (see `VST3-Source/Resources/Fonts/`).
-- **JUCE 8** (required separately to build VST3): Subject to JUCE's licensing terms.
+ビルドは不要です。`JSFX/SD-EQ.jsfx` を REAPER の `Effects` フォルダへコピーするだけで使えます。手順は「操作方法」の「JSFX のインストール」を参照してください。
+
+### テスト
+
+SD-EQ のリポジトリには、テスト用ターゲットを定義していません。VST3 のビルド成功をもって確認します。
+
+## ディレクトリ構成
+
+```text
+SD-EQ/
+├── JSFX/
+│   ├── SD-EQ.jsfx          # REAPER JSFX プラグイン
+│   └── SD-EQ.jsfx.rpl      # REAPER プリセットライブラリ（13 個のファクトリープリセット）
+├── VST3-Source/
+│   ├── CMakeLists.txt      # CMake 設定（VST3 ターゲット）
+│   ├── Source/             # C++20 DSP と JUCE UI のソースファイル
+│   ├── Resources/Fonts/    # 添付フォント（SIL OFL 1.1: Audiowide、Share Tech Mono）
+│   └── README.md           # VST3 ソースの案内
+├── .github/workflows/
+│   └── build.yml           # Windows ビルドと Release 作成のワークフロー
+├── LICENSE                 # MIT License
+├── LICENSE-GPLv3.txt       # GNU General Public License v3（VST3 バイナリ配布用）
+├── README.md               # このファイル（日本語）
+└── README.en.md            # 英語版 README
+```
+
+## ライセンス
+
+- **本体コード**: [MIT License](LICENSE) です。
+- **VST3 バイナリ**: JUCE 8 でビルドした VST3 バイナリは、[GNU General Public License v3](LICENSE-GPLv3.txt) の条件で配布します。ソースコードは https://github.com/SagyouDarui900/SD-EQ で公開しています。
+- **添付フォント**: `Audiowide` と `Share Tech Mono` は、**SIL Open Font License 1.1** の条件で配布します（`VST3-Source/Resources/Fonts/` 内の `Audiowide-OFL.txt`、`ShareTechMono-OFL.txt` を参照）。
+- **JUCE 8**（VST3 のビルドに別途必要）: JUCE のライセンス条件に従います。
