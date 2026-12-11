@@ -49,8 +49,16 @@ SD-EQ は、REAPER 用 JSFX と VST3 の両方で動作するパラメトリッ�
 
 ### VST3 のインストール
 
+インストーラー版（推奨）:
+
+1. Releases ページから `SD-EQ-<バージョン>-win64-setup.exe` をダウンロードして実行します。
+2. `SD-EQ.vst3` は `C:\Program Files\Common Files\VST3\SD-Audio\` へ配置されます。Windows SmartScreen の警告が表示された場合は、「詳細情報」を選んでから「実行」を選びます。
+3. DAW を再起動し、プラグイン一覧から `SD-EQ` を読み込みます。アンインストールは Windows の「設定」の「アプリ」から行います。
+
+ZIP 版（手動配置）:
+
 1. Releases ページから `SD-EQ-Windows-x64.zip` をダウンロードします。
-2. zip 内の `SD-EQ.vst3` を `C:\Program Files\Common Files\VST3\` へコピーします。
+2. zip 内の `SD-EQ.vst3` を `C:\Program Files\Common Files\VST3\`（または `SD-Audio\` サブフォルダ）へコピーします。
 3. DAW を再起動し、プラグイン一覧から `SD-EQ` を読み込みます。
 
 ### 画面操作
@@ -157,6 +165,8 @@ SD-EQ/
 │   ├── Source/             # C++20 DSP と JUCE UI のソースファイル
 │   ├── Resources/Fonts/    # 添付フォント（SIL OFL 1.1: Audiowide、Share Tech Mono）
 │   └── README.md           # VST3 ソースの案内
+├── installer/
+│   └── SD-EQ.iss           # Windows インストーラー（Inno Setup 6）
 ├── .github/workflows/
 │   └── build.yml           # Windows ビルドと Release 作成のワークフロー
 ├── LICENSE                 # MIT License

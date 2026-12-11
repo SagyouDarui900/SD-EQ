@@ -49,8 +49,16 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 
 ### VST3 installation
 
+Installer (recommended):
+
+1. Download `SD-EQ-<version>-win64-setup.exe` from the Releases page and run it.
+2. `SD-EQ.vst3` is placed in `C:\Program Files\Common Files\VST3\SD-Audio\`. If Windows SmartScreen shows a warning, select "More info" and then "Run anyway".
+3. Restart the DAW and load `SD-EQ` from the plugin list. To uninstall, use "Apps" in the Windows Settings.
+
+ZIP (manual placement):
+
 1. Download `SD-EQ-Windows-x64.zip` from the Releases page.
-2. Copy `SD-EQ.vst3` from the zip to `C:\Program Files\Common Files\VST3\`.
+2. Copy `SD-EQ.vst3` from the zip to `C:\Program Files\Common Files\VST3\` (or the `SD-Audio\` subfolder).
 3. Restart the DAW and load `SD-EQ` from the plugin list.
 
 ### Screen operations
@@ -157,6 +165,8 @@ SD-EQ/
 │   ├── Source/             # C++20 DSP and JUCE UI source files
 │   ├── Resources/Fonts/    # Bundled fonts (SIL OFL 1.1: Audiowide, Share Tech Mono)
 │   └── README.md           # Guide to the VST3 source
+├── installer/
+│   └── SD-EQ.iss           # Windows installer (Inno Setup 6)
 ├── .github/workflows/
 │   └── build.yml           # Windows build and Release workflow
 ├── LICENSE                 # MIT License
