@@ -173,8 +173,8 @@ public:
         for (float f : { 100.0f, 1000.0f, 10000.0f })
         {
             const float rx = freqToX(f, gx, gw);
-            g.drawLine(rx - 3.0f, ly0, rx + 3.0f, ly0, 1.2f);
-            g.drawLine(rx, ly0 - 3.0f, rx, ly0 + 3.0f, 1.2f);
+            g.drawLine(rx - 3.0f, ly0, rx + 3.0f, ly0, 1.0f);
+            g.drawLine(rx, ly0 - 3.0f, rx, ly0 + 3.0f, 1.0f);
         }
 
         g.setFont(lnfRef.monoFont(11.0f));
@@ -205,10 +205,11 @@ public:
                 else         p.lineTo(px, py);
             }
             g.setColour(col);
-            g.strokePath(p, juce::PathStrokeType(w));
+            g.strokePath(p, juce::PathStrokeType(w, juce::PathStrokeType::mitered,
+                                                 juce::PathStrokeType::butt));
         };
 
-        strokeArr(psy, palette.subDecor, 1.2f);
+        strokeArr(psy, palette.subDecor, 1.0f);
         if (hasMS)
         {
             strokeArr(py2, bypassed ? palette.borderLine : palette.textMain, 1.5f);
@@ -241,7 +242,7 @@ public:
             }
 
             const float rad = isSel ? 8.5f : 6.0f;
-            if (isSel) { g.setColour(palette.subDecor); drawHexagon(g, nx, ny, rad + 2.6f, false, 1.2f); }
+            if (isSel) { g.setColour(palette.subDecor); drawHexagon(g, nx, ny, rad + 2.6f, false, 1.5f); }
             g.setColour(bp.active ? (isSel ? palette.textMain : palette.mainAccent) : palette.borderLine);
             drawHexagon(g, nx, ny, rad, true);
             g.setColour(palette.baseBg);
@@ -265,7 +266,7 @@ public:
         {
             const float ht = std::clamp((hoverPos.x - gx) / gw, 0.0f, 1.0f);
             const float hf = 20.0f * std::exp(std::log(1000.0f) * ht);
-            const float hdb = (0.5f - (hoverPos.y - gy) / gh) * 36.0f;
+            const float hdb = zeroRounded((0.5f - (hoverPos.y - gy) / gh) * 36.0f);
             const int semi = static_cast<int>(std::floor(12.0f * std::log2(hf / 440.0f) + 69.5f));
             static const char* notes[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
             const int oct = static_cast<int>(std::floor(semi / 12.0f)) - 1;

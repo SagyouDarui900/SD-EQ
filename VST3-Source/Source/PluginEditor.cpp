@@ -57,6 +57,13 @@ void drawChamferedRect(juce::Graphics& g, float x, float y, float w, float h, fl
     g.fillPath(p);
 }
 
+// Signed one-decimal dB readout; values that round to zero never show "-0.0".
+juce::String signedDb(float v)
+{
+    v = sd::ui::zeroRounded(v);
+    return (v >= 0 ? "+" : "") + juce::String(v, 1) + " dB";
+}
+
 void initRotary(juce::Slider& s, juce::Component& parent)
 {
     s.setSliderStyle(juce::Slider::RotaryVerticalDrag);
@@ -339,7 +346,7 @@ void SDEQEditor::updateControlStates()
     charBtn.setToggleState(cm > 0, juce::dontSendNotification);
     const bool agOn = processor.apvts.getRawParameterValue("auto_gain")->load() > 0.5f;
     const float agDb = processor.autoGainDb.load(std::memory_order_relaxed);
-    autoBtn.setButtonText(agOn ? ("AG " + juce::String(agDb >= 0 ? "+" : "") + juce::String(agDb, 1) + " dB") : "AUTO: OFF");
+    autoBtn.setButtonText(agOn ? ("AG " + signedDb(agDb)) : "AUTO: OFF");
     const bool bypOn = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
     bypassBtn.setButtonText(bypOn ? "BYPASSED" : "BYPASS");
 }
@@ -440,37 +447,110 @@ void SDEQEditor::paint(juce::Graphics& g)
     g.fillEllipse(mainX - 2.8f * sc, oy + 2.2f * sc, 3.6f * sc, 3.6f * sc);
     g.fillEllipse(mainX - 2.8f * sc, oy + 509.2f * sc, 3.6f * sc, 3.6f * sc);
 
-    // Honeycomb field on a 60-degree grid between the status pill (ends 234)
-    // and the SD-AUDIO label (448). Pointy-top hexagons: horizontal spacing
-    // sqrt(3)*r, vertical spacing 1.5*r, even rows shifted by half a step.
+    // Dense decoration in the sidebar zone between the status pill (ends
+    // 234) and the SD-AUDIO label (448): a 5-cell diagonal honeycomb
+    // rosette (uniform R, strict lattice pitch), a double parallel 45-degree
+    // frame around its top/right, a corner gusset, parallel bus traces
+    // below, and a fading via array at the lower right.
     {
-        const float hexR = 10.0f * sc;
-        const float hexDx = std::sqrt(3.0f) * hexR;
-        const float hexDy = 1.5f * hexR;
-        const float hexA = juce::MathConstants<float>::pi / 6.0f;
-        int row = 0;
-        for (float cy = oy + 249.0f * sc; cy <= oy + 438.0f * sc; cy += hexDy, ++row)
+        namespace ui = sd::ui;
+        auto pt = [&](float x, float y) { return juce::Point<float>(ox + x * sc, oy + y * sc); };
+
+        // Rosette: R = 12, gap = 2.2, centre distance d = sqrt(3)*R + gap.
+        // Diagonal neighbours step by (d*cos30, d*sin30) = (19.90, 11.49).
+        const float hexR = 12.0f * sc;
+        const float cellD = std::sqrt(3.0f) * hexR + 2.2f * sc;
+        const float stepX = cellD * 0.8660254f, stepY = cellD * 0.5f;
+        const float baseX = ox + 40.0f * sc, baseY = oy + 288.0f * sc;
+        for (int i = 0; i < 5; ++i)
         {
-            const float xOff = (row % 2 == 0) ? 0.0f : hexDx * 0.5f;
-            int col = 0;
-            for (float cx = ox + 24.0f * sc + xOff; cx <= ox + 141.0f * sc; cx += hexDx, ++col)
-            {
-                const bool filledCell = (row == 6 && col == 3);
-                g.setColour(filledCell ? pal.textInverted : pal.subDecor);
-                sd::ui::drawHexagon(g, cx, cy, hexR, filledCell, 1.2f * sc, hexA);
-            }
+            const float cx = baseX + stepX * static_cast<float>(i);
+            const float cy = baseY + stepY * static_cast<float>(i);
+            const bool darkCell = (i == 0 || i == 2 || i == 4); // ends + centre
+            if (darkCell)
+                ui::drawHoneycombCell(g, cx, cy, hexR, pal.headerBandBg, pal.textInverted,
+                                      1.5f * sc);
+            else
+                ui::drawHoneycombCell(g, cx, cy, hexR, pal.textInverted, pal.headerBandBg,
+                                      1.5f * sc, true, pal.mainAccent, 3.0f * sc);
         }
+
+        // Double parallel frame over the top and right of the rosette.
+        // Main line 2.0 px (pixel-snapped to a boundary), auxiliary 1.0 px
+        // offset 3.5 px inside; corner shifts use tan(22.5 deg) so the
+        // perpendicular spacing is identical on every segment.
+        const float off = 3.5f * sc;
+        const float shift = ui::kTan22_5 * off;
+        const float frameTop = ui::snapEven(oy + 266.0f * sc);
+        const float frameRight = ui::snapEven(ox + 144.0f * sc);
+        ui::strokePolyline(g,
+            { { ox + 18.0f * sc, frameTop },
+              { ox + 126.0f * sc, frameTop },
+              { frameRight, oy + 284.0f * sc },
+              { frameRight, oy + 348.0f * sc },
+              pt(132.0f, 360.0f) },
+            pal.textInverted, 2.0f * sc);
+        ui::strokePolyline(g,
+            { { ox + 18.0f * sc, ui::snapOdd(frameTop + off) },
+              { ox + 126.0f * sc - shift, ui::snapOdd(frameTop + off) },
+              { ui::snapOdd(frameRight - off), oy + 284.0f * sc + shift },
+              { ui::snapOdd(frameRight - off), oy + 348.0f * sc - shift },
+              { ox + 132.0f * sc - shift, oy + 360.0f * sc - off } },
+            pal.subDecor, 1.0f * sc);
+        ui::drawVia(g, ox + 18.0f * sc, frameTop, 5.0f * sc, pal.textInverted);
+        ui::drawVia(g, ox + 132.0f * sc, oy + 360.0f * sc, 5.0f * sc, pal.textInverted);
+
+        // Corner gusset in the pocket right of the frame's 45-degree bend.
+        ui::drawCornerGusset(g, pt(146.0f, 264.0f), 14.0f * sc, 1.0f, 1.0f,
+                             pal.textInverted, 1.0f * sc, true, 3.0f * sc);
+
+        // Parallel bus traces below the rosette (2.0 + 1.0 px, 3.5 px apart).
+        const float bus1Y = ui::snapEven(oy + 378.0f * sc);
+        ui::strokePolyline(g,
+            { { ox + 18.0f * sc, bus1Y }, { ox + 96.0f * sc, bus1Y }, pt(108.0f, 390.0f) },
+            pal.textInverted, 2.0f * sc);
+        ui::strokePolyline(g,
+            { { ox + 18.0f * sc, ui::snapOdd(bus1Y + off) },
+              { ox + 96.0f * sc - shift, ui::snapOdd(bus1Y + off) },
+              { ox + 108.0f * sc - shift, oy + 390.0f * sc + off } },
+            pal.subDecor, 1.0f * sc);
+        ui::drawVia(g, ox + 108.0f * sc, oy + 390.0f * sc, 5.0f * sc, pal.textInverted);
+
+        const float bus2Y = ui::snapEven(oy + 404.0f * sc);
+        ui::strokePolyline(g,
+            { { ox + 18.0f * sc, bus2Y }, { ox + 76.0f * sc, bus2Y }, pt(88.0f, 416.0f) },
+            pal.textInverted, 2.0f * sc);
+        ui::strokePolyline(g,
+            { { ox + 18.0f * sc, ui::snapOdd(bus2Y + off) },
+              { ox + 76.0f * sc - shift, ui::snapOdd(bus2Y + off) },
+              { ox + 88.0f * sc - shift, oy + 416.0f * sc + off } },
+            pal.subDecor, 1.0f * sc);
+        ui::drawVia(g, ox + 88.0f * sc, oy + 416.0f * sc, 5.0f * sc, pal.textInverted);
+
+        // Small gusset in the lower-left corner of the decoration zone.
+        ui::drawCornerGusset(g, pt(18.0f, 444.0f), 14.0f * sc, 1.0f, -1.0f,
+                             pal.subDecor, 1.0f * sc, true, 3.0f * sc);
+
+        // Fading via array at the lower right (alpha 1.00/0.72/0.45/0.22).
+        ui::drawFadeVias(g, ox + 148.0f * sc, oy + 382.0f * sc, sc, pal.textInverted);
     }
 
-    // Short PCB trace below the SD-AUDIO label (outside the honeycomb zone):
-    // horizontal, then 45 degrees, ending in a via.
-    g.setColour(pal.subDecor);
-    g.drawLine(ox + 14 * sc, oy + 490 * sc, ox + 40 * sc, oy + 490 * sc, 1.2f * sc);
-    g.drawLine(ox + 40 * sc, oy + 490 * sc, ox + 46 * sc, oy + 484 * sc, 1.2f * sc);
-    g.fillEllipse(ox + 44.2f * sc, oy + 482.2f * sc, 3.6f * sc, 3.6f * sc);
-    g.drawLine(ox + 100 * sc, oy + 490 * sc, ox + 130 * sc, oy + 490 * sc, 1.2f * sc);
-    g.drawLine(ox + 130 * sc, oy + 490 * sc, ox + 136 * sc, oy + 484 * sc, 1.2f * sc);
-    g.fillEllipse(ox + 134.2f * sc, oy + 482.2f * sc, 3.6f * sc, 3.6f * sc);
+    // Short PCB traces below the SD-AUDIO label: horizontal, then 45
+    // degrees, ending in a via. One path each, pixel-snapped, 1.0 px.
+    {
+        namespace ui = sd::ui;
+        const float ty = ui::snapOdd(oy + 490.0f * sc);
+        ui::strokePolyline(g,
+            { { ox + 14.0f * sc, ty }, { ox + 40.0f * sc, ty },
+              { ox + 46.0f * sc, oy + 484.0f * sc } },
+            pal.subDecor, 1.0f * sc);
+        ui::drawVia(g, ox + 46.0f * sc, oy + 484.0f * sc, 3.6f * sc, pal.subDecor);
+        ui::strokePolyline(g,
+            { { ox + 100.0f * sc, ty }, { ox + 130.0f * sc, ty },
+              { ox + 136.0f * sc, oy + 484.0f * sc } },
+            pal.subDecor, 1.0f * sc);
+        ui::drawVia(g, ox + 136.0f * sc, oy + 484.0f * sc, 3.6f * sc, pal.subDecor);
+    }
 
     // Sidebar Text & Monitors
     const auto bp = processor.getBandParamsSnapshot(selectedBand);
@@ -495,13 +575,13 @@ void SDEQEditor::paint(juce::Graphics& g)
     g.setFont(lnf.monoFont(10.5f * sc));
     g.drawText("BAND GAIN", juce::Rectangle<float>(ox + 14 * sc, oy + 122 * sc, 136 * sc, 14 * sc), juce::Justification::left);
     g.setFont(lnf.displayFont(18.0f * sc));
-    g.drawText((bp.gainDb >= 0 ? "+" : "") + juce::String(bp.gainDb, 1) + " dB", juce::Rectangle<float>(ox + 14 * sc, oy + 136 * sc, 136 * sc, 22 * sc), juce::Justification::left);
+    g.drawText(signedDb(bp.gainDb), juce::Rectangle<float>(ox + 14 * sc, oy + 136 * sc, 136 * sc, 22 * sc), juce::Justification::left);
 
     const float dl = processor.getBandLiveDynGainDb(selectedBand);
     g.setFont(lnf.monoFont(10.5f * sc));
     g.drawText("DYN LIVE GR", juce::Rectangle<float>(ox + 14 * sc, oy + 166 * sc, 136 * sc, 14 * sc), juce::Justification::left);
     g.setFont(lnf.displayFont(18.0f * sc));
-    g.drawText((dl >= 0 ? "+" : "") + juce::String(dl, 1) + " dB", juce::Rectangle<float>(ox + 14 * sc, oy + 180 * sc, 136 * sc, 22 * sc), juce::Justification::left);
+    g.drawText(signedDb(dl), juce::Rectangle<float>(ox + 14 * sc, oy + 180 * sc, 136 * sc, 22 * sc), juce::Justification::left);
 
     const bool bypOn = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
     const bool soloOn = processor.apvts.getRawParameterValue("band_solo")->load() > 0.5f;
@@ -522,21 +602,27 @@ void SDEQEditor::paint(juce::Graphics& g)
     // Top Headers + Graph Corner Target Brackets
     const float gx = L.graphX, gy = L.graphY, gw = L.graphW, gh = L.graphH;
     const float mx = L.meterX, my = gy, mw = L.meterW, mh = gh;
-    g.setColour(pal.textMain);
-    g.drawLine(gx - 2 * sc, gy + 8 * sc, gx - 2 * sc, gy - 2 * sc, 1.2f); g.drawLine(gx - 2 * sc, gy - 2 * sc, gx + 8 * sc, gy - 2 * sc, 1.2f);
-    g.drawLine(gx + gw - 8 * sc, gy - 2 * sc, gx + gw + 2 * sc, gy - 2 * sc, 1.2f); g.drawLine(gx + gw + 2 * sc, gy - 2 * sc, gx + gw + 2 * sc, gy + 8 * sc, 1.2f);
-    g.drawLine(gx - 2 * sc, gy + gh - 8 * sc, gx - 2 * sc, gy + gh + 2 * sc, 1.2f); g.drawLine(gx - 2 * sc, gy + gh + 2 * sc, gx + 8 * sc, gy + gh + 2 * sc, 1.2f);
-    g.drawLine(gx + gw - 8 * sc, gy + gh + 2 * sc, gx + gw + 2 * sc, gy + gh + 2 * sc, 1.2f); g.drawLine(gx + gw + 2 * sc, gy + gh + 2 * sc, gx + gw + 2 * sc, gy + gh - 8 * sc, 1.2f);
-    // Headers share one chamfered shape; the EQ RESPONSE width follows its text.
+    {
+        namespace ui = sd::ui;
+        const float bx0 = ui::snapOdd(gx - 2.0f * sc), bx1 = ui::snapOdd(gx + gw + 2.0f * sc);
+        const float by0 = ui::snapOdd(gy - 2.0f * sc), by1 = ui::snapOdd(gy + gh + 2.0f * sc);
+        ui::strokePolyline(g, { { bx0, gy + 8.0f * sc }, { bx0, by0 }, { gx + 8.0f * sc, by0 } },
+                           pal.textMain, 1.0f * sc);
+        ui::strokePolyline(g, { { gx + gw - 8.0f * sc, by0 }, { bx1, by0 }, { bx1, gy + 8.0f * sc } },
+                           pal.textMain, 1.0f * sc);
+        ui::strokePolyline(g, { { bx0, gy + gh - 8.0f * sc }, { bx0, by1 }, { gx + 8.0f * sc, by1 } },
+                           pal.textMain, 1.0f * sc);
+        ui::strokePolyline(g, { { gx + gw - 8.0f * sc, by1 }, { bx1, by1 }, { bx1, gy + gh - 8.0f * sc } },
+                           pal.textMain, 1.0f * sc);
+    }
+    // Top visualizer headings share one capsule badge shape; the
+    // EQ RESPONSE width follows its text.
     const juce::Font hdrFont = lnf.displayFont(10.0f * sc);
     const float eqHdrW = hdrFont.getStringWidthFloat("EQ RESPONSE") + 20.0f * sc;
-    g.setColour(pal.textMain);
-    drawChamferedRect(g, gx, L.headerY, eqHdrW, L.headerH, 6.0f * sc);
-    drawChamferedRect(g, mx, L.headerY, mw, L.headerH, 6.0f * sc);
-    g.setColour(pal.textInverted);
-    g.setFont(hdrFont);
-    g.drawText("EQ RESPONSE", juce::Rectangle<float>(gx + 10 * sc, L.headerY, eqHdrW - 10 * sc, L.headerH), juce::Justification::left);
-    g.drawText("ENV / METER", juce::Rectangle<float>(mx + 10 * sc, L.headerY, mw - 12 * sc, L.headerH), juce::Justification::left);
+    sd::ui::drawCapsuleBadge(g, { gx, L.headerY, eqHdrW, L.headerH },
+                             pal.headerBandBg, pal.textInverted, "EQ RESPONSE", hdrFont, 10.0f * sc);
+    sd::ui::drawCapsuleBadge(g, { mx, L.headerY, mw, L.headerH },
+                             pal.headerBandBg, pal.textInverted, "ENV / METER", hdrFont, 10.0f * sc);
 
     // 14-Segment Output Meter
     const float dbL = meterPeakL > 1e-6f ? 20.0f * std::log10(meterPeakL) : -60.0f;
@@ -544,8 +630,8 @@ void SDEQEditor::paint(juce::Graphics& g)
     const float nL = std::clamp((dbL + 48.0f) / 48.0f, 0.0f, 1.0f);
     const float nR = std::clamp((dbR + 48.0f) / 48.0f, 0.0f, 1.0f);
     g.setColour(pal.borderLine);
-    g.drawRect(mx + 6 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, 1.2f);
-    g.drawRect(mx + 24 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, 1.2f);
+    g.drawRect(mx + 6 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, 1.0f * sc);
+    g.drawRect(mx + 24 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, 1.0f * sc);
     const float barH = mh - 42 * sc;
     const float pitch = barH / 14.0f;
     for (int s = 0; s < 14; ++s)
@@ -580,7 +666,7 @@ void SDEQEditor::paint(juce::Graphics& g)
 
     // 8ms Envelope Scope Box inside ENV / METER
     const float ex = mx + 44 * sc, ey = my + 38 * sc, ew = mw - 48 * sc, eh = mh - 88 * sc;
-    g.setColour(pal.borderLine); g.drawRect(ex, ey, ew, eh, 1.1f);
+    g.setColour(pal.borderLine); g.drawRect(ex, ey, ew, eh, 1.0f * sc);
     g.setColour(pal.baseBg);     g.fillRect(ex + 1, ey + 1, ew - 2, eh - 2);
     std::array<float, SDEQProcessor::kEnvLen> envArr {};
     processor.copyEnvRing(envArr);
@@ -596,39 +682,62 @@ void SDEQEditor::paint(juce::Graphics& g)
         else         envPath.lineTo(curEx, curEy);
     }
     g.setColour(pal.mainAccent);
-    g.strokePath(envPath, juce::PathStrokeType(1.2f));
-    g.setColour(pal.subDecor);
-    g.drawLine(mx, my + mh - 12 * sc, mx + 12 * sc, my + mh, 1.2f);
-    g.drawLine(mx, my + mh - 6 * sc,  mx + 6 * sc,  my + mh, 1.2f);
+    g.strokePath(envPath, juce::PathStrokeType(1.5f * sc, juce::PathStrokeType::mitered,
+                                             juce::PathStrokeType::butt));
+    sd::ui::strokePolyline(g, { { mx, my + mh - 12.0f * sc }, { mx + 12.0f * sc, my + mh } },
+                           pal.subDecor, 1.0f * sc);
+    sd::ui::strokePolyline(g, { { mx, my + mh - 6.0f * sc }, { mx + 6.0f * sc, my + mh } },
+                           pal.subDecor, 1.0f * sc);
 
     const float dM = processor.deltaMidDb.load(std::memory_order_relaxed);
     const float dS = processor.deltaSideDb.load(std::memory_order_relaxed);
-    drawMeterValue("dM ", (dM >= 0 ? "+" : "") + juce::String(dM, 1) + " dB", my + mh - 44 * sc, pal.mainAccent);
-    drawMeterValue("dS ", (dS >= 0 ? "+" : "") + juce::String(dS, 1) + " dB", my + mh - 31 * sc, pal.textMain);
+    drawMeterValue("dM ", signedDb(dM), my + mh - 44 * sc, pal.mainAccent);
+    drawMeterValue("dS ", signedDb(dS), my + mh - 31 * sc, pal.textMain);
 
-    // PCB Traces: 45/90 degree lines with a via at each end.
-    // Col 1 -> Col 2 and Col 2 -> Col 3 bridges stay inside the 7 px column
-    // gaps at the top knob row centre, clear of text and knobs.
-    const float bridgeY = L.knobTopY;
-    g.setColour(pal.subDecor);
-    g.drawLine(c1x + colW, bridgeY, c2x, bridgeY, 1.2f * sc);
-    g.fillEllipse(c1x + colW - 1.8f * sc, bridgeY - 1.8f * sc, 3.6f * sc, 3.6f * sc);
-    g.fillEllipse(c2x - 1.8f * sc, bridgeY - 1.8f * sc, 3.6f * sc, 3.6f * sc);
-    g.drawLine(c2x + colW, bridgeY, c3x, bridgeY, 1.2f * sc);
-    g.fillEllipse(c2x + colW - 1.8f * sc, bridgeY - 1.8f * sc, 3.6f * sc, 3.6f * sc);
-    g.fillEllipse(c3x - 1.8f * sc, bridgeY - 1.8f * sc, 3.6f * sc, 3.6f * sc);
+    // PCB traces: 45/90 degree paths with a via at each end, pixel-snapped
+    // and quantized to 1.0 / 1.5 px.
+    {
+        namespace ui = sd::ui;
+        // Col 1 -> Col 2 and Col 2 -> Col 3 bridges stay inside the 7 px
+        // column gaps at the top knob row centre, clear of text and knobs.
+        const float bridgeY = ui::snapOdd(L.knobTopY);
+        ui::strokePolyline(g, { { c1x + colW, bridgeY }, { c2x, bridgeY } },
+                           pal.subDecor, 1.5f * sc);
+        ui::strokePolyline(g, { { c2x + colW, bridgeY }, { c3x, bridgeY } },
+                           pal.subDecor, 1.5f * sc);
+        ui::drawVia(g, c1x + colW, bridgeY, 3.6f * sc, pal.mainAccent);
+        ui::drawVia(g, c2x, bridgeY, 3.6f * sc, pal.mainAccent);
+        ui::drawVia(g, c2x + colW, bridgeY, 3.6f * sc, pal.mainAccent);
+        ui::drawVia(g, c3x, bridgeY, 3.6f * sc, pal.mainAccent);
 
-    // DYN -> SC trace in Col 3: runs through the gaps between the knobs,
-    // starts below the value labels and ends in a via just above the SC/AUTO
-    // buttons. Vertical, then 45 degrees, then a via.
-    const float trX1 = c3x + colW * 0.335f, trX2 = c3x + colW * 0.665f;
-    const float trY0 = oy + 432.0f * sc, trY1 = oy + 437.0f * sc, trY2 = oy + 442.0f * sc;
-    g.drawLine(trX1, trY0, trX1, trY1, 1.2f * sc);
-    g.drawLine(trX1, trY1, trX1 + 5.0f * sc, trY2, 1.2f * sc);
-    g.fillEllipse(trX1 + 5.0f * sc - 1.8f * sc, trY2 - 1.8f * sc, 3.6f * sc, 3.6f * sc);
-    g.drawLine(trX2, trY0, trX2, trY1, 1.2f * sc);
-    g.drawLine(trX2, trY1, trX2 - 5.0f * sc, trY2, 1.2f * sc);
-    g.fillEllipse(trX2 - 5.0f * sc - 1.8f * sc, trY2 - 1.8f * sc, 3.6f * sc, 3.6f * sc);
+        // Short buses with end vias at the top and bottom ends of each
+        // column divider gap.
+        for (const float gapX : { c1x + colW + 3.5f * sc, c2x + colW + 3.5f * sc })
+        {
+            const float bx = ui::snapOdd(gapX);
+            ui::strokePolyline(g, { { bx, oy + 282.0f * sc }, { bx, oy + 290.0f * sc } },
+                               pal.borderLine, 1.0f * sc);
+            ui::drawVia(g, bx, oy + 282.0f * sc, 3.0f * sc, pal.mainAccent);
+            ui::drawVia(g, bx, oy + 290.0f * sc, 3.0f * sc, pal.mainAccent);
+            ui::strokePolyline(g, { { bx, oy + 456.0f * sc }, { bx, oy + 472.0f * sc } },
+                               pal.borderLine, 1.0f * sc);
+            ui::drawVia(g, bx, oy + 456.0f * sc, 3.0f * sc, pal.mainAccent);
+            ui::drawVia(g, bx, oy + 472.0f * sc, 3.0f * sc, pal.mainAccent);
+        }
+
+        // DYN -> SC traces in Col 3 run through the gaps between the knobs.
+        // The REL value label rect ends at x = 688.6 (scale 1) and the left
+        // trace sits at x = 701.5, so the clearance is about 12.9 px.
+        const float trX1 = ui::snapOdd(c3x + colW * 0.335f);
+        const float trX2 = ui::snapOdd(c3x + colW * 0.665f);
+        const float trY0 = oy + 432.0f * sc, trY1 = oy + 437.0f * sc, trY2 = oy + 442.0f * sc;
+        ui::strokePolyline(g, { { trX1, trY0 }, { trX1, trY1 }, { trX1 + 5.0f * sc, trY2 } },
+                           pal.subDecor, 1.5f * sc);
+        ui::drawVia(g, trX1 + 5.0f * sc, trY2, 3.6f * sc, pal.mainAccent);
+        ui::strokePolyline(g, { { trX2, trY0 }, { trX2, trY1 }, { trX2 - 5.0f * sc, trY2 } },
+                           pal.subDecor, 1.5f * sc);
+        ui::drawVia(g, trX2 - 5.0f * sc, trY2, 3.6f * sc, pal.mainAccent);
+    }
 
     // Divider & 3 Column Headers
     g.setColour(pal.borderLine);
@@ -656,16 +765,16 @@ void SDEQEditor::paint(juce::Graphics& g)
     };
 
     drawKnobLabels(freqKnob, "FREQ", fTxt);
-    drawKnobLabels(gainKnob, "GAIN", (bp.gainDb >= 0 ? "+" : "") + juce::String(bp.gainDb, 1) + " dB", !gainKnob.isEnabled());
+    drawKnobLabels(gainKnob, "GAIN", signedDb(bp.gainDb), !gainKnob.isEnabled());
     drawKnobLabels(qKnob,    "Q",    juce::String(bp.q, 2) + " Q");
 
-    drawKnobLabels(dynRngKnob, "DYN RNG", (bp.dynRangeDb >= 0 ? "+" : "") + juce::String(bp.dynRangeDb, 1) + " dB");
-    drawKnobLabels(dynThrKnob, "DYN THR", juce::String(bp.dynThreshDb, 0) + " dB");
+    drawKnobLabels(dynRngKnob, "DYN RNG", signedDb(bp.dynRangeDb));
+    drawKnobLabels(dynThrKnob, "DYN THR", juce::String(std::abs(bp.dynThreshDb) < 0.5f ? 0.0f : bp.dynThreshDb, 0) + " dB");
     drawKnobLabels(atkKnob,    "ATK",     juce::String(bp.dynAttackMs, 0) + " ms");
     drawKnobLabels(relKnob,    "REL",     juce::String(bp.dynReleaseMs, 0) + " ms");
     const float outDb = processor.apvts.getRawParameterValue("out_gain")->load();
     const float sclPct = processor.apvts.getRawParameterValue("scale")->load();
-    drawKnobLabels(outKnob,   "OUT",   (outDb >= 0 ? "+" : "") + juce::String(outDb, 1) + " dB");
+    drawKnobLabels(outKnob,   "OUT",   signedDb(outDb));
     drawKnobLabels(scaleKnob, "SCALE", juce::String(sclPct, 0) + " %");
 }
 
@@ -673,6 +782,7 @@ void SDEQEditor::resized()
 {
     const Layout L = computeLayout(getWidth(), getHeight());
     const float sc = L.sc;
+    lnf.setUiScale(sc);
     const float gx = L.graphX, gy = L.graphY, gw = L.graphW, gh = L.graphH;
 
     eqGraph.setBounds(juce::Rectangle<float>(gx, gy, gw, gh).toNearestInt());
