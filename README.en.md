@@ -7,7 +7,7 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 - Format: JSFX, VST3
 - Supported OS: Windows (VST3 build and distributed binary), any environment where REAPER runs (JSFX)
 - Framework: JUCE 8 (VST3), C++20
-- Version: 1.1.4
+- Version: 1.1.8
 - License: Source code under the MIT License. The VST3 binary built with JUCE 8 is distributed under the GNU General Public License v3.
 
 ## Features
@@ -67,7 +67,7 @@ ZIP (manual placement):
 - Use the `+` / `-` buttons after the band buttons to add a band or remove the selected band.
 - Right-click a graph node, a `B1–B20` button, or a `MODE` button to switch stereo / M-S mode, filter type, or slope.
 - Turn the mouse wheel on a graph node to adjust `Q`.
-- Drag a knob or use the mouse wheel on it to change its value. Double-click a knob to return it to its initial value. Alt+click, or Shift+double-click, opens direct numeric input.
+- Drag a knob or use the mouse wheel on it to change its value. Double-click a knob to return it to its initial value. In the VST3 version, Alt+click or Shift+double-click opens direct numeric input (a trailing `k` multiplies the value by 1000). In the JSFX version, click the value label below a knob to type a number directly.
 - The `A` / `B` button in the header switches between setting slots A and B. Switching does not send automation notifications to the host. Right-click the button to show a menu that copies the current slot's settings to the other slot.
 
 ## Parameters
@@ -151,7 +151,7 @@ No build is needed. Copy `JSFX/SD-EQ.jsfx` to the REAPER `Effects` folder. See "
 
 ### Tests
 
-This repository defines no test targets. A successful VST3 build is the check.
+There is a unit test for the DSP (`SVFEQEngine.h`). Configure CMake with `-DSD_EQ_BUILD_TESTS=ON` to build the `SD_EQ_DspTest` target and run it with `ctest`. It checks that coefficients return to the static gain when Dynamic EQ Dyn Range goes back to 0, the 6-48 dB/oct slope responses, and the magnitude values Auto Gain is computed from.
 
 ## Directory Structure
 
@@ -163,6 +163,7 @@ SD-EQ/
 ├── VST3-Source/
 │   ├── CMakeLists.txt      # CMake configuration (VST3 target)
 │   ├── Source/             # C++20 DSP and JUCE UI source files
+│   ├── Tests/              # DSP unit test (SD_EQ_DspTest)
 │   ├── Resources/Fonts/    # Bundled fonts (SIL OFL 1.1: Audiowide, Share Tech Mono)
 │   └── README.md           # Guide to the VST3 source
 ├── installer/

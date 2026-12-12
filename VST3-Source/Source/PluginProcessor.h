@@ -85,7 +85,13 @@ private:
     std::array<sd::dsp::BandParams, kNumBands> lastAgBands {};
     float lastAgScale = -1.0f, cachedAutoGainDb = 0.0f;
     int lastAgNumBands = 6;
-    bool agDirty = true;
+    // Written from the message thread (preset load, add/remove band, A/B)
+    // and read/cleared on the audio thread: atomic to avoid a data race.
+    std::atomic<bool> agDirty { true };
+    // Bands whose filter state must be reset on the audio thread after a
+    // removeBand() shift (bit i = band i). removeBand() runs on the message
+    // thread and must not touch integrator state directly.
+    std::atomic<std::uint32_t> bandResetMask { 0 };
     std::array<sd::dsp::SVFBand, kNumBands> bands;
     juce::SmoothedValue<float> outGainS;
     float preMEnv = 0, preSEnv = 0, postMEnv = 0, postSEnv = 0, deltaC = 0.001f;
@@ -105,9 +111,13 @@ private:
     std::array<float, 2> solo1pState {};
     float soloA1 = 0, soloA2 = 0, soloA3 = 0, soloM0 = 1, soloM1 = 0, soloM2 = 0;
 
-    std::array<float, kSpecSize> specPreRing {}, specPostRing {};
+    // Ring samples are written on the audio thread and read by the editor
+    // timer. atomic<float> elements (relaxed) make that race-free; on
+    // x86/ARM a relaxed atomic float store/load is a plain move, so the
+    // per-sample cost is unchanged.
+    std::array<std::atomic<float>, kSpecSize> specPreRing {}, specPostRing {};
     std::atomic<int> specWritePos { 0 };
-    std::array<float, kEnvLen> envRing {};
+    std::array<std::atomic<float>, kEnvLen> envRing {};
     std::atomic<int> envWritePos { 0 };
     float envAcc = 0.0f; int envCnt = 0, envWin = 384;
 };

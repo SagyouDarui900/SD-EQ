@@ -207,7 +207,8 @@ public:
 
     juce::Font getComboBoxFont(juce::ComboBox& cb) override
     {
-        return monoFont(std::max(10.0f, cb.getHeight() * 0.68f));
+        return monoFont(juce::jlimit(10.0f, 14.0f * uiScale,
+                                     static_cast<float>(cb.getHeight()) * 0.68f));
     }
 
     juce::Font getPopupMenuFont() override
@@ -290,7 +291,7 @@ public:
     {
         const auto& p = palette();
         const bool on = b.getToggleState();
-        g.setColour(!b.isEnabled() ? p.borderLine : on ? p.textInverted : p.textMain);
+        g.setColour(!b.isEnabled() ? p.textDisabled : on ? p.textInverted : p.textMain);
         const float fs = juce::jlimit(10.0f, 14.0f * uiScale,
                                       static_cast<float>(b.getHeight()) * 0.52f);
         g.setFont(monoFont(fs));

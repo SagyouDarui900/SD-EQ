@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SD_EQ VERSION 1.0.0)
+project(SD_EQ VERSION 1.1.8)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,3 +46,17 @@ PUBLIC
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags
 )
+
+# DSP unit tests (SVFEQEngine only; no JUCE GUI). Build with
+# -DSD_EQ_BUILD_TESTS=ON and run via ctest.
+option(SD_EQ_BUILD_TESTS "Build SD-EQ DSP unit tests" OFF)
+if(SD_EQ_BUILD_TESTS)
+    enable_testing()
+    add_executable(SD_EQ_DspTest Tests/SVFEQEngineTest.cpp)
+    target_compile_definitions(SD_EQ_DspTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(SD_EQ_DspTest PRIVATE
+        juce::juce_audio_basics
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+    add_test(NAME SD_EQ_DspTest COMMAND SD_EQ_DspTest)
+endif()

@@ -53,12 +53,32 @@ public:
         ic1L.fill(0.0f); ic2L.fill(0.0f);
         ic1R.fill(0.0f); ic2R.fill(0.0f);
         z1_1pL = z1_1pR = 0.0f;
-        detIc1 = detIc2 = scHpZ1 = scLpZ1 = env = dynGainDb = 0.0f;
+        detIc1 = detIc2 = scHpZ1 = scLpZ1 = env = 0.0f;
+        dynGainDb.store(0.0f, std::memory_order_relaxed);
         coeffValid = false; detValid = false;
+    }
+
+    // reset() plus snap the freq/gain/Q smoothing to the next target, so a
+    // band whose parameters were replaced wholesale (band removal shift)
+    // does not ramp from the previous band's values.
+    void resetAndSnap() noexcept
+    {
+        reset();
+        firstTarget = true;
     }
 
     void setTarget(const BandParams& p, float scaleMul) noexcept
     {
+        // Active off -> on: drop the stale integrator / detector / envelope
+        // state and snap smoothing to the current target instead of ramping
+        // from the values held when the band was muted.
+        if (p.active && !active && !firstTarget)
+        {
+            reset();
+            freqS.setCurrentAndTargetValue(p.freqHz);
+            gainS.setCurrentAndTargetValue(p.gainDb * scaleMul);
+            qS.setCurrentAndTargetValue(p.q);
+        }
         if (firstTarget)
         {
             freqS.setCurrentAndTargetValue(p.freqHz);
@@ -73,12 +93,17 @@ public:
             qS.setTargetValue(p.q);
         }
         if (type != p.type || slope != p.slope) coeffValid = false;
+        // Dyn Range crossing the active threshold downwards: force one
+        // coefficient recompute with dynMod = 0, otherwise the last dynamic
+        // gain stays baked into the coefficients.
+        const float newDynRange = p.dynRangeDb * scaleMul;
+        if (std::abs(dynRange) > 0.05f && std::abs(newDynRange) <= 0.05f) coeffValid = false;
         if (scFilter != p.scFilter) detValid = false;
         type = p.type;
         stereo = p.stereo;
         active = p.active;
         slope = p.slope;
-        dynRange = p.dynRangeDb * scaleMul;
+        dynRange = newDynRange;
         dynThresh = p.dynThreshDb;
         extSC = p.extSidechain;
         scFilter = p.scFilter;
@@ -91,7 +116,7 @@ public:
         if (!std::isfinite(r)) r = 0.0f;
         if (!std::isfinite(scL)) scL = 0.0f;
         if (!std::isfinite(scR)) scR = 0.0f;
-        if (!active) { dynGainDb = 0.0f; return; }
+        if (!active) { dynGainDb.store(0.0f, std::memory_order_relaxed); return; }
 
         const bool isMoving = freqS.isSmoothing() || gainS.isSmoothing() || qS.isSmoothing() || !coeffValid;
         const float fc = std::clamp(freqS.getNextValue(), 20.0f, static_cast<float>(sr * 0.45));
@@ -108,10 +133,14 @@ public:
             }
             const float dL = extSC ? scL : l;
             const float dR = extSC ? scR : r;
+            // Stereo detection takes the louder channel instead of the
+            // L+R sum, so out-of-phase content still triggers the detector.
+            // Mid keeps the sum (that is its definition).
             float detIn = (stereo == StereoMode::Mid) ? 0.5f * (dL + dR)
                         : (stereo == StereoMode::Side) ? 0.5f * (dL - dR)
                         : (stereo == StereoMode::Left) ? dL
-                        : (stereo == StereoMode::Right) ? dR : 0.5f * (dL + dR);
+                        : (stereo == StereoMode::Right) ? dR
+                        : (std::abs(dL) >= std::abs(dR) ? dL : dR);
             float detSig = 0.0f;
             if (scFilter == SidechainFilter::Full)
             {
@@ -124,12 +153,13 @@ public:
                 detSig = std::abs(detIn);
             }
             env += (detSig - env) * (detSig > env ? attC : relC);
+            if (!std::isfinite(env)) env = 0.0f;
             const float envDb = 20.0f * std::log10(std::max(1e-6f, env));
             const float overDb = std::max(0.0f, envDb - dynThresh);
             dynMod = dynRange * std::min(1.0f, overDb / 12.0f);
         }
         else { env = 0.0f; }
-        dynGainDb = dynMod;
+        dynGainDb.store(dynMod, std::memory_order_relaxed);
 
         if (isMoving || std::abs(dynRange) > 0.05f)
         {
@@ -234,9 +264,17 @@ public:
         return msq;
     }
 
-    float getLiveDynGainDb() const noexcept { return dynGainDb; }
+    float getLiveDynGainDb() const noexcept { return dynGainDb.load(std::memory_order_relaxed); }
 
 private:
+    // Same finite-value guard as the JSFX version: a state that blew up
+    // (or went denormal) is cleared so the band recovers on its own
+    // instead of staying non-finite until reset().
+    static void guardState(float& v) noexcept
+    {
+        if (!(std::abs(v) < 1.0e6f) || std::abs(v) < 1.0e-24f) v = 0.0f;
+    }
+
     void setAttackRelease(float atkMs, float relMs) noexcept
     {
         if (std::abs(atkMs - lastAtkMs) > 0.01f)
@@ -290,6 +328,8 @@ private:
         const float v2 = ic2 + a2 * ic1 + a3 * v3;
         ic1 = 2.0f * v1 - ic1;
         ic2 = 2.0f * v2 - ic2;
+        guardState(ic1);
+        guardState(ic2);
         return m0 * x + m1 * v1 + m2 * v2;
     }
 
@@ -298,6 +338,7 @@ private:
         const float v = (x - z1) * cA1;
         const float lp = v + z1;
         z1 = lp + v;
+        guardState(z1);
         return isHP ? (x - lp) : lp;
     }
 
@@ -333,6 +374,8 @@ private:
         const float v2 = detIc2 + detA2 * detIc1 + detA3 * v3;
         detIc1 = 2.0f * v1 - detIc1;
         detIc2 = 2.0f * v2 - detIc2;
+        guardState(detIc1);
+        guardState(detIc2);
         return v1 * detK;
     }
 
@@ -346,7 +389,10 @@ private:
     bool useScHp = false, useScLp = false;
     float dynRange = 0.0f, dynThresh = -18.0f;
     float lastAtkMs = -1.0f, lastRelMs = -1.0f;
-    float attC = 0.002f, relC = 0.0002f, env = 0.0f, dynGainDb = 0.0f;
+    float attC = 0.002f, relC = 0.0002f, env = 0.0f;
+    // Written on the audio thread, read by the editor paint: atomic so the
+    // cross-thread access is not a data race.
+    std::atomic<float> dynGainDb { 0.0f };
     float a1 = 0, a2 = 0, a3 = 0, a1_1p = 0, m0 = 1, m1 = 0, m2 = 0;
     float detA1 = 0, detA2 = 0, detA3 = 0, detK = 1.0f;
     float scHpA1 = 0, scLpA1 = 0, scHpZ1 = 0, scLpZ1 = 0;

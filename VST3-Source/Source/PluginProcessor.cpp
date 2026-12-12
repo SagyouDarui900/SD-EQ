@@ -2,6 +2,41 @@
 #include "PluginEditor.h"
 #include "dsp/Presets.h"
 
+namespace
+{
+// Wraps a batch of setValueNotifyingHost() calls in one change gesture per
+// parameter, so hosts see a single edit gesture instead of a stream of
+// unrelated changes. The number of notifications itself does not decrease.
+struct GestureScope
+{
+    std::vector<juce::RangedAudioParameter*> params;
+    GestureScope(juce::AudioProcessorValueTreeState& apvts, const std::vector<juce::String>& ids)
+    {
+        for (const auto& id : ids)
+            if (auto* param = apvts.getParameter(id))
+            {
+                params.push_back(param);
+                param->beginChangeGesture();
+            }
+    }
+    ~GestureScope()
+    {
+        for (auto* param : params)
+            param->endChangeGesture();
+    }
+};
+
+std::vector<juce::String> bandParamIds(int bandIdx)
+{
+    static const char* suf[13] = { "freq", "gain", "q", "type", "stereo", "active", "slope",
+                                   "dyn_rng", "dyn_thr", "dyn_atk", "dyn_rel", "ext_sc", "sc_flt" };
+    std::vector<juce::String> ids;
+    const auto p = "b" + juce::String(bandIdx + 1) + "_";
+    for (const char* s : suf) ids.push_back(p + s);
+    return ids;
+}
+} // namespace
+
 SDEQProcessor::SDEQProcessor()
     : AudioProcessor(BusesProperties()
         .withInput("Input", juce::AudioChannelSet::stereo(), true)
@@ -124,17 +159,21 @@ void SDEQProcessor::prepareToPlay(double sampleRate, int)
     outGainS.setCurrentAndTargetValue(1.0f);
     firstBlock = true;
     wasBypassed = false;
-    agDirty = true;
+    agDirty.store(true, std::memory_order_relaxed);
+    bandResetMask.store(0, std::memory_order_relaxed);
     dcStateL = dcPrevL = dcStateR = dcPrevR = 0.0f;
     dcCoeff = std::exp(-6.28318530718f * 5.0f / static_cast<float>(std::max(8000.0, sampleRate)));
     soloState.fill(0.0f);
     solo1pState.fill(0.0f);
     soloLastFc = -1.0f;
+    soloLastQ = -1.0f;
+    soloLastType = -1;
     soloLastSlope = -1;
-    specPreRing.fill(0.0f);
-    specPostRing.fill(0.0f);
+    for (auto& v : specPreRing)  v.store(0.0f, std::memory_order_relaxed);
+    for (auto& v : specPostRing) v.store(0.0f, std::memory_order_relaxed);
     specWritePos.store(0, std::memory_order_relaxed);
-    envRing.fill(0.0f); envWritePos.store(0, std::memory_order_relaxed); envAcc = 0.0f; envCnt = 0;
+    for (auto& v : envRing) v.store(0.0f, std::memory_order_relaxed);
+    envWritePos.store(0, std::memory_order_relaxed); envAcc = 0.0f; envCnt = 0;
     envWin = std::max(1, static_cast<int>(std::floor(0.008 * sampleRate)));
     deltaC = 1.0f - std::exp(-1.0f / (0.080f * static_cast<float>(sampleRate)));
 }
@@ -156,6 +195,13 @@ void SDEQProcessor::setCurrentProgram(int index)
     if (index < 0 || index >= getNumPrograms()) return;
     currentProgram = index;
     const auto& preset = sd::dsp::kFactoryPresets[static_cast<size_t>(index)];
+    std::vector<juce::String> gestureIds { "num_bands" };
+    for (int i = 0; i < static_cast<int>(preset.bands.size()); ++i)
+    {
+        auto ids = bandParamIds(i);
+        gestureIds.insert(gestureIds.end(), ids.begin(), ids.end());
+    }
+    GestureScope gesture(apvts, gestureIds);
     // Factory presets stay 12-band: set the count to 12 and load 12 bands.
     // Bands 13+ are left unchanged.
     if (auto* numBandsParam = apvts.getParameter("num_bands"))
@@ -183,7 +229,7 @@ void SDEQProcessor::setCurrentProgram(int index)
         setParam(p + "ext_sc", b.extSidechain ? 1.0f : 0.0f);
         setParam(p + "sc_flt", 0.0f);
     }
-    agDirty = true;
+    agDirty.store(true, std::memory_order_relaxed);
 }
 
 void SDEQProcessor::toggleAB()
@@ -199,7 +245,7 @@ void SDEQProcessor::toggleAB()
     otherSlotState = cur.createCopy();
     apvts.replaceState(next);
     slotBActive = !slotBActive;
-    agDirty = true;
+    agDirty.store(true, std::memory_order_relaxed);
 }
 
 void SDEQProcessor::copyCurrentToOtherAB()
@@ -212,6 +258,7 @@ void SDEQProcessor::resetBand(int bandIdx)
     if (bandIdx < 0 || bandIdx >= kNumBands) return;
     static const float defFreq[12] = { 30, 60, 120, 250, 500, 1000, 2000, 3500, 5000, 8000, 12000, 16000 };
     const auto p = "b" + juce::String(bandIdx + 1) + "_";
+    GestureScope gesture(apvts, bandParamIds(bandIdx));
     auto setParam = [&](const juce::String& suffix, float rawVal)
     {
         if (auto* param = apvts.getParameter(p + suffix))
@@ -233,6 +280,9 @@ void SDEQProcessor::addBand()
     if (n >= kNumBands) return;
     // Set the new band (index n, 0-based) to new-band defaults, then raise the count.
     const auto p = "b" + juce::String(n + 1) + "_";
+    auto gestureIds = bandParamIds(n);
+    gestureIds.push_back("num_bands");
+    GestureScope gesture(apvts, gestureIds);
     auto setParam = [&](const juce::String& id, float rawVal)
     {
         if (auto* param = apvts.getParameter(id))
@@ -244,7 +294,7 @@ void SDEQProcessor::addBand()
     setParam(p + "dyn_atk", 10.0f); setParam(p + "dyn_rel", 80.0f); setParam(p + "ext_sc", 0.0f);
     setParam(p + "sc_flt", 0.0f);
     setParam("num_bands", static_cast<float>(n + 1));
-    agDirty = true;
+    agDirty.store(true, std::memory_order_relaxed);
 }
 
 void SDEQProcessor::removeBand(int idx)
@@ -254,6 +304,13 @@ void SDEQProcessor::removeBand(int idx)
     // Shift bands idx+1..n-1 down by one (copy raw values via normalized values).
     static const char* suf[13] = { "freq", "gain", "q", "type", "stereo", "active", "slope",
                                    "dyn_rng", "dyn_thr", "dyn_atk", "dyn_rel", "ext_sc", "sc_flt" };
+    std::vector<juce::String> gestureIds { "num_bands" };
+    for (int i = idx; i < n - 1; ++i)
+    {
+        auto ids = bandParamIds(i);
+        gestureIds.insert(gestureIds.end(), ids.begin(), ids.end());
+    }
+    GestureScope gesture(apvts, gestureIds);
     for (int i = idx; i < n - 1; ++i)
     {
         const auto src = "b" + juce::String(i + 2) + "_";
@@ -266,12 +323,16 @@ void SDEQProcessor::removeBand(int idx)
         }
     }
     // Reset the filter state of the shifted slots: the old band's integrators
-    // and detector state must not leak into the new band's sound.
+    // and detector state must not leak into the new band's sound. The reset
+    // itself runs on the audio thread (flagged here) because this function
+    // is called from the message thread.
+    std::uint32_t mask = 0;
     for (int i = idx; i < n - 1; ++i)
-        bands[static_cast<size_t>(i)].reset();
+        mask |= (std::uint32_t { 1 } << i);
+    bandResetMask.fetch_or(mask, std::memory_order_relaxed);
     if (auto* param = apvts.getParameter("num_bands"))
         param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(n - 1)));
-    agDirty = true;
+    agDirty.store(true, std::memory_order_relaxed);
 }
 
 sd::dsp::BandParams SDEQProcessor::getBandParamsSnapshot(int bandIdx) const noexcept
@@ -301,8 +362,8 @@ void SDEQProcessor::copySpectrumRings(std::array<float, kSpecSize>& preOut,
     for (int i = 0; i < kSpecSize; ++i)
     {
         const int idx = (wp + i) & (kSpecSize - 1);
-        preOut[static_cast<size_t>(i)]  = specPreRing[static_cast<size_t>(idx)];
-        postOut[static_cast<size_t>(i)] = specPostRing[static_cast<size_t>(idx)];
+        preOut[static_cast<size_t>(i)]  = specPreRing[static_cast<size_t>(idx)].load(std::memory_order_relaxed);
+        postOut[static_cast<size_t>(i)] = specPostRing[static_cast<size_t>(idx)].load(std::memory_order_relaxed);
     }
 }
 
@@ -310,7 +371,7 @@ void SDEQProcessor::copyEnvRing(std::array<float, kEnvLen>& out) const noexcept
 {
     const int ep = envWritePos.load(std::memory_order_relaxed);
     for (int i = 0; i < kEnvLen; ++i)
-        out[static_cast<size_t>(i)] = envRing[static_cast<size_t>((ep + i) % kEnvLen)];
+        out[static_cast<size_t>(i)] = envRing[static_cast<size_t>((ep + i) % kEnvLen)].load(std::memory_order_relaxed);
 }
 
 void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -327,13 +388,18 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     const int charMode    = std::clamp(static_cast<int>(charModePtr->load(std::memory_order_relaxed)), 0, 2);
     const int numBands    = getNumBands();
 
+    if (const auto mask = bandResetMask.exchange(0, std::memory_order_relaxed); mask != 0)
+        for (int i = 0; i < kNumBands; ++i)
+            if (mask & (std::uint32_t { 1 } << i))
+                bands[static_cast<size_t>(i)].resetAndSnap();
+
     std::array<sd::dsp::BandParams, kNumBands> bpList;
     bool eqChanged = (std::abs(scaleMul - lastAgScale) > 1e-5f) || (numBands != lastAgNumBands);
     for (int i = 0; i < numBands; ++i)
     {
         const auto bp = getBandParamsSnapshot(i);
         const auto& prev = lastAgBands[static_cast<size_t>(i)];
-        if (bp.active != prev.active || bp.type != prev.type || bp.stereo != prev.stereo
+        if (bp.active != prev.active || bp.type != prev.type || bp.stereo != prev.stereo || bp.slope != prev.slope
             || std::abs(bp.freqHz - prev.freqHz) > 0.001f || std::abs(bp.gainDb - prev.gainDb) > 0.001f || std::abs(bp.q - prev.q) > 0.0005f)
         {
             eqChanged = true;
@@ -342,9 +408,11 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         bpList[static_cast<size_t>(i)] = bp;
         bands[static_cast<size_t>(i)].setTarget(bp, scaleMul);
     }
-    if (eqChanged) { lastAgScale = scaleMul; agDirty = true; }
+    if (eqChanged) { lastAgScale = scaleMul; agDirty.store(true, std::memory_order_relaxed); }
 
-    if (autoGainOn && agDirty)
+    // exchange(false) so a message-thread store(true) during the
+    // computation is not lost: it stays set and recomputes next block.
+    if (autoGainOn && agDirty.exchange(false, std::memory_order_relaxed))
     {
         float sumDb = 0.0f;
         for (int pt = 0; pt < 24; ++pt)
@@ -363,7 +431,6 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             sumDb += 10.0f * std::log10(std::max(1e-8f, 0.5f * (m1 + m2)));
         }
         cachedAutoGainDb = std::clamp(-(sumDb / 24.0f), -12.0f, 12.0f);
-        agDirty = false;
         lastAgNumBands = numBands;
     }
     const float agDb = autoGainOn ? cachedAutoGainDb : 0.0f;
@@ -385,6 +452,10 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         outGainS.setTargetValue(outTarget);
     }
     wasBypassed = bypassed;
+    // Solo and bypass do not consume outGainS per sample; advance it here so
+    // releasing solo/bypass does not start from a stale gain value.
+    if (bypassed || soloOn)
+        outGainS.skip(numSamples);
 
     const int sbIdx = std::clamp(soloBandIdx.load(std::memory_order_relaxed), 0, numBands - 1);
     const auto& sb = bpList[static_cast<size_t>(sbIdx)];
@@ -434,7 +505,12 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
     const int mainCh = mainBus.getNumChannels();
     auto* chL = mainCh >= 1 ? mainBus.getWritePointer(0) : nullptr;
-    auto* chR = mainCh >= 2 ? mainBus.getWritePointer(1) : nullptr;
+    // The output layout is always stereo, but the input may be mono. Take
+    // the right write pointer from the output bus so Right/Side bands still
+    // land on channel 1 with a mono input (r starts as a copy of l).
+    auto outBus = getBusBuffer(buffer, false, 0);
+    auto* chR = outBus.getNumChannels() >= 2 ? outBus.getWritePointer(1)
+               : mainCh >= 2 ? mainBus.getWritePointer(1) : nullptr;
     if (!chL) return;
 
     const bool hasSc = scBus.getNumChannels() >= 1;
@@ -494,7 +570,7 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     for (int s = 0; s < numSamples; ++s)
     {
         float l = std::isfinite(chL[s]) ? chL[s] : 0.0f;
-        float r = chR ? (std::isfinite(chR[s]) ? chR[s] : 0.0f) : l;
+        float r = mainCh >= 2 ? (std::isfinite(chR[s]) ? chR[s] : 0.0f) : l;
         const float preMono = 0.5f * (l + r);
         const float scL = scPtrL ? scPtrL[s] : 0.0f;
         const float scR = scPtrR ? scPtrR[s] : 0.0f;
@@ -529,8 +605,8 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
         chL[s] = l;
         if (chR) chR[s] = r;
-        specPreRing[static_cast<size_t>(wp)]  = preMono;
-        specPostRing[static_cast<size_t>(wp)] = 0.5f * (l + r);
+        specPreRing[static_cast<size_t>(wp)].store(preMono, std::memory_order_relaxed);
+        specPostRing[static_cast<size_t>(wp)].store(0.5f * (l + r), std::memory_order_relaxed);
         wp = (wp + 1) & (kSpecSize - 1);
 
         const float outM = 0.5f * (l + r), outS = 0.5f * (l - r);
@@ -543,14 +619,14 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         if (++envCnt >= envWin)
         {
             int ep = envWritePos.load(std::memory_order_relaxed);
-            envRing[static_cast<size_t>(ep)] = envAcc;
+            envRing[static_cast<size_t>(ep)].store(envAcc, std::memory_order_relaxed);
             envWritePos.store((ep + 1) % kEnvLen, std::memory_order_relaxed);
             envAcc = 0.0f; envCnt = 0;
         }
     }
 
     specWritePos.store(wp, std::memory_order_relaxed);
-    if (mainCh == 1 && buffer.getNumChannels() >= 2)
+    if (mainCh == 1 && chR == nullptr && buffer.getNumChannels() >= 2)
         buffer.copyFrom(1, 0, buffer, 0, 0, numSamples);
     peakL.store(pkL, std::memory_order_relaxed);
     peakR.store(pkR, std::memory_order_relaxed);

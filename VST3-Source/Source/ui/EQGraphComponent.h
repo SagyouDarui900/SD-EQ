@@ -90,7 +90,14 @@ public:
                 if (!bp.active && b != selectedBand) continue;
                 auto bpEval = bp;
                 if (bp.active)
-                    bpEval.gainDb += processor.getBandLiveDynGainDb(b) / std::max(0.01f, scaleMul);
+                {
+                    // getBandLiveDynGainDb() is already scaled (dynRange *
+                    // scaleMul), while evalMagnitudeSq() applies scaleMul to
+                    // the whole gainDb. Pre-divide the dynamic part so the
+                    // evaluated gain is gainDb*scaleMul + dynGainDb.
+                    const float dynDbScaled = processor.getBandLiveDynGainDb(b);
+                    bpEval.gainDb += dynDbScaled / std::max(0.01f, scaleMul);
+                }
                 const float msq = processor.evalBandMagnitudeSq(b, fEv, scaleMul, bpEval);
                 if (bp.active)
                 {
@@ -227,7 +234,8 @@ public:
             const auto& bp = bps[static_cast<size_t>(b)];
             const float nx = freqToX(bp.freqHz, gx, gw);
             const int ty = static_cast<int>(bp.type);
-            const float ny = (ty >= 3) ? ly0 : std::clamp(dbToY(bp.gainDb, gy, gh), gy + 5.0f, gBot - 5.0f);
+            // Node sits on the drawn curve, i.e. at the scaled gain.
+            const float ny = (ty >= 3) ? ly0 : std::clamp(dbToY(bp.gainDb * scaleMul, gy, gh), gy + 5.0f, gBot - 5.0f);
             const bool isSel = (b == selectedBand);
 
             if (bp.active && ty <= 2)
@@ -235,7 +243,7 @@ public:
                 const float dl = processor.getBandLiveDynGainDb(b);
                 if (std::abs(dl) > 0.05f)
                 {
-                    const float nyDyn = std::clamp(dbToY(bp.gainDb + dl, gy, gh), gy + 2.0f, gBot - 2.0f);
+                    const float nyDyn = std::clamp(dbToY(bp.gainDb * scaleMul + dl, gy, gh), gy + 2.0f, gBot - 2.0f);
                     g.setColour(palette.textMain);
                     g.fillRect(nx - 2.0f, std::min(ny, nyDyn), 4.0f, std::abs(nyDyn - ny));
                 }
@@ -366,7 +374,10 @@ public:
         }
         else
         {
-            setBandParam(dragBand, "gain", std::clamp(dragStartGain + (dy / gh) * 36.0f * fine, -18.0f, 18.0f));
+            // Node y is the scaled gain, so divide the drag delta by the
+            // scale to keep the node under the cursor.
+            const float scaleMul = std::max(0.01f, processor.apvts.getRawParameterValue("scale")->load() * 0.01f);
+            setBandParam(dragBand, "gain", std::clamp(dragStartGain + (dy / gh) * 36.0f * fine / scaleMul, -18.0f, 18.0f));
         }
         if (onParameterEdited) onParameterEdited();
     }
@@ -425,7 +436,8 @@ private:
         {
             const auto bp = processor.getBandParamsSnapshot(b);
             const float nx = freqToX(bp.freqHz, gx, gw);
-            const float ny = (static_cast<int>(bp.type) >= 3) ? ly0 : std::clamp(dbToY(bp.gainDb, gy, gh), gy + 5.0f, gy + gh - 5.0f);
+            const float scaleMul = processor.apvts.getRawParameterValue("scale")->load() * 0.01f;
+            const float ny = (static_cast<int>(bp.type) >= 3) ? ly0 : std::clamp(dbToY(bp.gainDb * scaleMul, gy, gh), gy + 5.0f, gy + gh - 5.0f);
             const float d = pos.getDistanceFrom({ nx, ny });
             if (d < bestD) { bestD = d; best = b; }
         }

@@ -293,6 +293,7 @@ BAND_MEM = 0;           // 20 bands * 56 slots = 1120
 GFX_COEFF_MEM = 1120;  // 20 bands * 12 slots = 240
 SOLO_MEM = 1600;       // 26 slots: [0..7] coeffs (a1,a2,a3,m0,m1,m2,g,k), [8..23] SVF stage states (stage s, ch off c: 8+s*4+c), [24] 1-pole state L, [25] 1-pole state R
 AUTOGAIN_MEM = 1376;   // 20 bands * 8 slots = 160
+PREV_DYN_MEM = 1632;   // 20 slots: previous dyn_active per band (after SOLO_MEM 1600..1625)
 
 ENV_LEN = 64;
 ENV_MEM = 1536;
@@ -511,9 +512,10 @@ function cache_block_params() local(i, base, scale_mul, atk_ms, rel_ms, ag_sum, 
     base = BAND_MEM + i * BAND_STRIDE;
     nv0 = slider(b_sl(i, 0)); nv1 = slider(b_sl(i, 1)) * scale_mul; nv2 = slider(b_sl(i, 2));
     nv3 = floor(slider(b_sl(i, 3)) + 0.5); nv4 = floor(slider(b_sl(i, 4)) + 0.5); nv5 = slider(b_sl(i, 5)) > 0.5;
-    (nv0 != base[23] || nv1 != base[24] || nv2 != base[25] || nv3 != base[26] || nv4 != base[27] || nv5 != base[28]) ? ag_dirty = 1;
+    nv6 = min(3, max(0, floor(slider(b_sl(i, 6)) + 0.5)));
+    (nv0 != base[23] || nv1 != base[24] || nv2 != base[25] || nv3 != base[26] || nv4 != base[27] || nv5 != base[28] || nv6 != base[29]) ? ag_dirty = 1;
     base[23] = nv0; base[24] = nv1; base[25] = nv2; base[26] = nv3; base[27] = nv4; base[28] = nv5;
-    base[29] = min(3, max(0, floor(slider(b_sl(i, 6)) + 0.5)));
+    base[29] = nv6;
     base[30] = slider(b_sl(i, 7)) * scale_mul;
     base[31] = slider(b_sl(i, 8));
     atk_ms = max(1.0, min(100.0, slider(b_sl(i, 9))));
@@ -531,7 +533,10 @@ function cache_block_params() local(i, base, scale_mul, atk_ms, rel_ms, ag_sum, 
   );
 
   // Curve-linked Auto Gain (evaluates 80Hz..10kHz perceptual loudness across Bell/Shelf/Notch/BPF; cached via ag_dirty)
-  (g_autogain && ag_dirty) ? (
+  // While Auto Gain is on, the computed value is held between recomputes;
+  // it is cleared only when Auto Gain itself is off.
+  g_autogain ? (
+   ag_dirty ? (
     ag_dirty = 0;
     i = 0;
     loop(g_num_bands,
@@ -572,6 +577,7 @@ function cache_block_params() local(i, base, scale_mul, atk_ms, rel_ms, ag_sum, 
       pt += 1;
     );
     g_auto_gain_db = max(-12.0, min(12.0, -(ag_sum / 24.0)));
+   );
   ) : (
     g_auto_gain_db = 0.0;
   );
@@ -739,10 +745,12 @@ g_bypassed ? (
           base[51] = base[55];
           base[52] = 1;
         );
+        // Stereo detection takes the louder channel instead of the L+R sum,
+        // so out-of-phase content still triggers. Mid keeps the sum.
         det_in = b_sc ? (
-          (b_st == 1) ? 0.5*(sc_L+sc_R) : (b_st == 2) ? 0.5*(sc_L-sc_R) : (b_st == 3) ? sc_L : (b_st == 4) ? sc_R : 0.5*(sc_L+sc_R)
+          (b_st == 1) ? 0.5*(sc_L+sc_R) : (b_st == 2) ? 0.5*(sc_L-sc_R) : (b_st == 3) ? sc_L : (b_st == 4) ? sc_R : (abs(sc_L) >= abs(sc_R) ? sc_L : sc_R)
         ) : (
-          (b_st == 1) ? 0.5*(s_L+s_R) : (b_st == 2) ? 0.5*(s_L-s_R) : (b_st == 3) ? s_L : (b_st == 4) ? s_R : 0.5*(s_L+s_R)
+          (b_st == 1) ? 0.5*(s_L+s_R) : (b_st == 2) ? 0.5*(s_L-s_R) : (b_st == 3) ? s_L : (b_st == 4) ? s_R : (abs(s_L) >= abs(s_R) ? s_L : s_R)
         );
         det_sig = abs(process_det(det_in, base));
         det_sig > base[21] ? (base[21] += (det_sig - base[21]) * base[37];) : (base[21] += (det_sig - base[21]) * base[38];);
@@ -754,13 +762,16 @@ g_bypassed ? (
       );
       base[22] = dyn_mod;
 
-      (is_moving || dyn_active) ? (
+      // dyn_active falling edge (Dyn Range back to 0): recompute once with
+      // dyn_mod = 0 so the last dynamic gain does not stay in the coeffs.
+      (is_moving || dyn_active || PREV_DYN_MEM[i]) ? (
         eff_gain = max(-24.0, min(24.0, base[1] + dyn_mod));
         calc_svf_to(base + 7, base[0], eff_gain, base[2], b_type, b_slp);
         base[35] = b_type;
         base[47] = b_slp;
         base[36] = 1;
       );
+      PREV_DYN_MEM[i] = dyn_active;
 
       is_1p = (b_slp == 0 && (b_type == 3 || b_type == 4));
       num_st = (b_type == 3 || b_type == 4 || b_type == 6) ? (b_slp == 3 ? 4 : b_slp == 2 ? 2 : 1) : 1;

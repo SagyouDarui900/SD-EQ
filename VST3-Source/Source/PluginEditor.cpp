@@ -251,6 +251,22 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     autoAtt  = std::make_unique<ButtonAtt>(processor.apvts, "auto_gain", autoBtn);
     bypassAtt = std::make_unique<ButtonAtt>(processor.apvts, "bypass", bypassBtn);
 
+    for (auto* knob : { &freqKnob, &gainKnob, &qKnob, &dynRngKnob, &dynThrKnob,
+                        &atkKnob, &relKnob, &outKnob, &scaleKnob })
+        knob->onNumericEntry = [this](sd::ui::RetroSlider& k) { showNumericEntry(k); };
+    if (auto* param = processor.apvts.getParameter("out_gain"))
+        outKnob.setDoubleClickReturnValue(true, param->convertFrom0to1(param->getDefaultValue()));
+    if (auto* param = processor.apvts.getParameter("scale"))
+        scaleKnob.setDoubleClickReturnValue(true, param->convertFrom0to1(param->getDefaultValue()));
+
+    numericEditor.setJustification(juce::Justification::centred);
+    numericEditor.setSelectAllWhenFocused(true);
+    numericEditor.onReturnKey = [this]() { hideNumericEntry(true); };
+    numericEditor.onEscapeKey = [this]() { hideNumericEntry(false); };
+    numericEditor.onFocusLost = [this]() { if (!numericCommitting) hideNumericEntry(false); };
+    numericEditor.setVisible(false);
+    addChildComponent(numericEditor);
+
     rebindBandAttachments();
     updateControlStates();
     startTimerHz(60);
@@ -288,6 +304,69 @@ void SDEQEditor::rebindBandAttachments()
     relAtt    = std::make_unique<SliderAtt>(processor.apvts, p + "dyn_rel", relKnob);
     activeAtt = std::make_unique<ButtonAtt>(processor.apvts, p + "active", activeBtn);
     scAtt     = std::make_unique<ButtonAtt>(processor.apvts, p + "ext_sc", scBtn);
+
+    // Double-click returns to the parameter default of the selected band
+    // (freq defaults differ per band, so refresh on every rebind).
+    auto setDefault = [this](sd::ui::RetroSlider& knob, const juce::String& id)
+    {
+        if (auto* param = processor.apvts.getParameter(id))
+            knob.setDoubleClickReturnValue(true, param->convertFrom0to1(param->getDefaultValue()));
+    };
+    setDefault(freqKnob, p + "freq");
+    setDefault(gainKnob, p + "gain");
+    setDefault(qKnob, p + "q");
+    setDefault(dynRngKnob, p + "dyn_rng");
+    setDefault(dynThrKnob, p + "dyn_thr");
+    setDefault(atkKnob, p + "dyn_atk");
+    setDefault(relKnob, p + "dyn_rel");
+}
+
+void SDEQEditor::showNumericEntry(sd::ui::RetroSlider& knob)
+{
+    if (!knob.isEnabled()) return;
+    numericTarget = &knob;
+    const double v = knob.getValue();
+    const int decimals = std::abs(v) >= 100.0 ? 0 : std::abs(v) >= 10.0 ? 1 : 2;
+    numericEditor.setText(juce::String(v, decimals), juce::dontSendNotification);
+    const auto kb = knob.getBounds();
+    const int w = std::max(64, kb.getWidth() + 16);
+    numericEditor.setBounds(kb.getCentreX() - w / 2, kb.getBottom() - 4, w, 18);
+    numericEditor.setVisible(true);
+    numericEditor.toFront(false);
+    numericEditor.grabKeyboardFocus();
+    numericEditor.selectAll();
+}
+
+void SDEQEditor::hideNumericEntry(bool commit)
+{
+    if (numericTarget == nullptr)
+    {
+        numericEditor.setVisible(false);
+        return;
+    }
+    auto* knob = numericTarget;
+    numericTarget = nullptr;
+    if (commit)
+    {
+        // Accept plain numbers and a trailing k/K (x1000, for frequency).
+        auto text = numericEditor.getText().trim();
+        double mul = 1.0;
+        if (text.endsWithIgnoreCase("k"))
+        {
+            mul = 1000.0;
+            text = text.dropLastCharacters(1).trim();
+        }
+        const auto cleaned = text.retainCharacters("-+0123456789.");
+        if (cleaned.isNotEmpty() && cleaned.containsAnyOf("0123456789"))
+        {
+            numericCommitting = true;
+            knob->setValue(cleaned.getDoubleValue() * mul, juce::sendNotificationSync);
+            numericCommitting = false;
+        }
+    }
+    numericEditor.setVisible(false);
+    updateControlStates();
+    repaint();
 }
 
 void SDEQEditor::updateControlStates()
@@ -315,12 +394,19 @@ void SDEQEditor::updateControlStates()
     plusBtn.setEnabled(numBands < SDEQProcessor::kNumBands);
     minusBtn.setEnabled(numBands > 1);
 
-    activeBtn.setButtonText(bp.active ? "ON" : "OFF");
+    // Only touch button text when it actually changed: this runs from the
+    // 60 Hz timer and rebuilding strings / repainting every frame is waste.
+    auto setTextIfChanged = [](juce::TextButton& b, const char* text)
+    {
+        if (b.getButtonText().compare(text) != 0)
+            b.setButtonText(text);
+    };
+    setTextIfChanged(activeBtn, bp.active ? "ON" : "OFF");
     const int ty = static_cast<int>(bp.type);
     const bool slpAvail = (ty == 3 || ty == 4 || ty == 6);
     slopeBtn.setEnabled(slpAvail);
     static const char* slNames[6] = { "6 dB", "12 dB", "24 dB", "48 dB", "18 dB", "36 dB" };
-    slopeBtn.setButtonText(slNames[std::clamp(static_cast<int>(bp.slope), 0, 5)]);
+    setTextIfChanged(slopeBtn, slNames[std::clamp(static_cast<int>(bp.slope), 0, 5)]);
     slopeBtn.setToggleState(slpAvail && static_cast<int>(bp.slope) > 0, juce::dontSendNotification);
 
     for (int i = 0; i < 8; ++i)
@@ -330,25 +416,32 @@ void SDEQEditor::updateControlStates()
 
     static const char* stNames[5] = { "MODE: ST", "MODE: MID", "MODE: SIDE", "MODE: L", "MODE: R" };
     const int st = std::clamp(static_cast<int>(bp.stereo), 0, 4);
-    modeBtn.setButtonText(stNames[st]);
+    setTextIfChanged(modeBtn, stNames[st]);
     modeBtn.setToggleState(st > 0, juce::dontSendNotification);
 
     const bool scFltOn = bp.scFilter != sd::dsp::SidechainFilter::Full;
-    scBtn.setButtonText(juce::String(bp.extSidechain ? "SC: EXT" : "SC: INT") + (scFltOn ? "*" : ""));
+    setTextIfChanged(scBtn, bp.extSidechain ? (scFltOn ? "SC: EXT*" : "SC: EXT")
+                                            : (scFltOn ? "SC: INT*" : "SC: INT"));
 
     const bool isB = processor.isSlotBActive();
-    abBtn.setButtonText(isB ? "B" : "A");
+    setTextIfChanged(abBtn, isB ? "B" : "A");
     abBtn.setToggleState(isB, juce::dontSendNotification);
 
     const int cm = std::clamp(static_cast<int>(processor.apvts.getRawParameterValue("char_mode")->load()), 0, 2);
     static const char* cmNames[3] = { "CLN", "SBT", "WRM" };
-    charBtn.setButtonText(cmNames[cm]);
+    setTextIfChanged(charBtn, cmNames[cm]);
     charBtn.setToggleState(cm > 0, juce::dontSendNotification);
     const bool agOn = processor.apvts.getRawParameterValue("auto_gain")->load() > 0.5f;
     const float agDb = processor.autoGainDb.load(std::memory_order_relaxed);
-    autoBtn.setButtonText(agOn ? ("AG " + signedDb(agDb)) : "AUTO: OFF");
+    const float agDbShown = std::round(agDb * 10.0f) * 0.1f;
+    if (agOn != lastAgOn || (agOn && agDbShown != lastAgDbShown))
+    {
+        lastAgOn = agOn;
+        lastAgDbShown = agDbShown;
+        autoBtn.setButtonText(agOn ? ("AG " + signedDb(agDb)) : "AUTO: OFF");
+    }
     const bool bypOn = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
-    bypassBtn.setButtonText(bypOn ? "BYPASSED" : "BYPASS");
+    setTextIfChanged(bypassBtn, bypOn ? "BYPASSED" : "BYPASS");
 }
 
 void SDEQEditor::showModeMenu(juce::Component* target)
@@ -817,22 +910,28 @@ void SDEQEditor::resized()
         bandBtns[static_cast<size_t>(i)].setBounds(bandBtnBounds(i));
     plusBtn.setBounds(bandBtnBounds(processor.getNumBands()));
     minusBtn.setBounds(bandBtnBounds(processor.getNumBands() + 1));
-    const float halfW = (colW - 6 * sc) * 0.5f;
-    activeBtn.setBounds(juce::Rectangle<float>(c1x, L.oy + 416 * sc, halfW, 20 * sc).toNearestInt());
-    slopeBtn.setBounds(juce::Rectangle<float>(c1x + halfW + 4 * sc, L.oy + 416 * sc, halfW, 20 * sc).toNearestInt());
+    // Same 2 px outer insets and 4 px gap as the column 2/3 bottom buttons.
+    const float halfW = (colW - 8 * sc) * 0.5f;
+    activeBtn.setBounds(juce::Rectangle<float>(c1x + 2 * sc, L.oy + 416 * sc, halfW, 20 * sc).toNearestInt());
+    slopeBtn.setBounds(juce::Rectangle<float>(c1x + halfW + 6 * sc, L.oy + 416 * sc, halfW, 20 * sc).toNearestInt());
 
+    // Type buttons: 2 px outer insets on both sides, 3 px gaps between.
+    const float typeW = (colW - 13 * sc) / 4.0f;
     for (int i = 0; i < 8; ++i)
     {
-        const float tx = c1x + (i % 4) * (colW / 4.0f);
+        const float tx = c1x + 2 * sc + static_cast<float>(i % 4) * (typeW + 3 * sc);
         const float ty = L.oy + 448 * sc + static_cast<float>(i / 4) * 30 * sc;
-        typeBtns[static_cast<size_t>(i)].setBounds(juce::Rectangle<float>(tx, ty, colW / 4.0f - 3 * sc, 22 * sc).toNearestInt());
+        typeBtns[static_cast<size_t>(i)].setBounds(juce::Rectangle<float>(tx, ty, typeW, 22 * sc).toNearestInt());
     }
 
     const float kr2 = L.kr2;
     freqKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, L.knobTopY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
     gainKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.73f - kr2, L.knobTopY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
     qKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, L.knobBotY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
-    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.50f, L.oy + 400 * sc, colW * 0.46f, 20 * sc).toNearestInt());
+    // Aligned with the typeBtns / scBtn row (y = 448) so all three columns
+    // share the same button row; the Q value label above ends at y = 445
+    // and does not overlap in x.
+    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.50f, L.oy + 448 * sc, colW * 0.46f, 20 * sc).toNearestInt());
 
     const float btnY = L.bottomBtnY, c2bw = (colW - 8 * sc) * 0.5f;
     soloBtn.setBounds(juce::Rectangle<float>(c2x + 2 * sc, btnY, c2bw, 20 * sc).toNearestInt());
