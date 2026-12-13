@@ -253,7 +253,10 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
 
     for (auto* knob : { &freqKnob, &gainKnob, &qKnob, &dynRngKnob, &dynThrKnob,
                         &atkKnob, &relKnob, &outKnob, &scaleKnob })
+    {
         knob->onNumericEntry = [this](sd::ui::RetroSlider& k) { showNumericEntry(k); };
+        knob->addMouseListener(this, false);
+    }
     if (auto* param = processor.apvts.getParameter("out_gain"))
         outKnob.setDoubleClickReturnValue(true, param->convertFrom0to1(param->getDefaultValue()));
     if (auto* param = processor.apvts.getParameter("scale"))
@@ -275,6 +278,7 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
 SDEQEditor::~SDEQEditor()
 {
     stopTimer();
+    juce::PopupMenu::dismissAllActiveMenus();
     setLookAndFeel(nullptr);
 }
 
@@ -514,6 +518,45 @@ void SDEQEditor::mouseDown(const juce::MouseEvent& e)
             selectBand(i);
             showModeMenu(&bandBtns[static_cast<size_t>(i)]);
             return;
+        }
+    }
+}
+
+void SDEQEditor::mouseUp(const juce::MouseEvent& e)
+{
+    // Right-click on a knob opens the host's parameter context menu
+    // (the editor is registered as a mouse listener on every knob;
+    // the slider itself suppresses the drag on popup clicks). Band
+    // knobs resolve to the selected band's parameter, matching the
+    // current attachment binding.
+    if (!e.mods.isPopupMenu() || e.eventComponent == nullptr)
+        return;
+
+    const auto bandParam = [this](const char* suffix)
+    {
+        return "b" + juce::String(selectedBand + 1) + suffix;
+    };
+    juce::String paramId;
+    if      (e.eventComponent == &freqKnob)   paramId = bandParam("_freq");
+    else if (e.eventComponent == &gainKnob)   paramId = bandParam("_gain");
+    else if (e.eventComponent == &qKnob)      paramId = bandParam("_q");
+    else if (e.eventComponent == &dynRngKnob) paramId = bandParam("_dyn_rng");
+    else if (e.eventComponent == &dynThrKnob) paramId = bandParam("_dyn_thr");
+    else if (e.eventComponent == &atkKnob)    paramId = bandParam("_dyn_atk");
+    else if (e.eventComponent == &relKnob)    paramId = bandParam("_dyn_rel");
+    else if (e.eventComponent == &outKnob)    paramId = "out_gain";
+    else if (e.eventComponent == &scaleKnob)  paramId = "scale";
+
+    if (paramId.isEmpty())
+        return;
+
+    if (auto* param = processor.apvts.getParameter(paramId))
+    {
+        if (auto* hostCtx = getHostContext())
+        {
+            if (auto menu = hostCtx->getContextMenuForParameter(param))
+                menu->getEquivalentPopupMenu().showMenuAsync(
+                    juce::PopupMenu::Options().withParentComponent(this));
         }
     }
 }

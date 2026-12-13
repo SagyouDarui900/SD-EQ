@@ -638,7 +638,8 @@ void SDEQProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
-    copyXmlToBinary(*xml, destData);
+    if (xml != nullptr)
+        copyXmlToBinary(*xml, destData);
 }
 
 void SDEQProcessor::setStateInformation(const void* data, int sizeInBytes)
