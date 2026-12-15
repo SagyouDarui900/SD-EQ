@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "dsp/SVFEQEngine.h"
+#include "dsp/CharacterStage.h"
 
 class SDEQProcessor : public juce::AudioProcessor
 {
@@ -8,6 +9,9 @@ public:
     static constexpr int kNumBands = 24; // maximum bands; processed count is num_bands (default 6)
     static constexpr int kSpecSize = 2048;
     static constexpr int kEnvLen = 64;
+    // Constant latency of the Character oversampling stage; reported to
+    // the host for every charMode and compensated on the dry/solo paths.
+    static constexpr int kLatencySamples = sd::dsp::CharacterStage::kLatencySamples;
 
     SDEQProcessor();
     ~SDEQProcessor() override = default;
@@ -15,7 +19,14 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+    using juce::AudioProcessor::processBlock;
+    using juce::AudioProcessor::processBlockBypassed;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    // Host bypass and the internal bypass parameter are the same switch:
+    // the host toggles this parameter and JUCE routes bypassed blocks to
+    // processBlockBypassed, which runs the same crossfade path.
+    juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter("bypass"); }
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -73,6 +84,9 @@ public:
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f }, deltaMidDb { 0.0f }, deltaSideDb { 0.0f }, autoGainDb { 0.0f };
 
 private:
+    void processInternal(juce::AudioBuffer<float>& buffer, bool hostBypassed);
+    void resetWetState() noexcept;
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     struct BandParamPtrs
     {
@@ -88,6 +102,9 @@ private:
     // Written from the message thread (preset load, add/remove band, A/B)
     // and read/cleared on the audio thread: atomic to avoid a data race.
     std::atomic<bool> agDirty { true };
+    // tan(pi * fEval / sr) for the 24 fixed Auto-Gain evaluation points,
+    // precomputed in prepareToPlay so the recalculation needs no tan.
+    std::array<float, 24> agWEval {};
     // Bands whose filter state must be reset on the audio thread after a
     // removeBand() shift (bit i = band i). removeBand() runs on the message
     // thread and must not touch integrator state directly.
@@ -95,21 +112,25 @@ private:
     std::array<sd::dsp::SVFBand, kNumBands> bands;
     juce::SmoothedValue<float> outGainS;
     float preMEnv = 0, preSEnv = 0, postMEnv = 0, postSEnv = 0, deltaC = 0.001f;
-    float dcStateL = 0.0f, dcPrevL = 0.0f, dcStateR = 0.0f, dcPrevR = 0.0f, dcCoeff = 0.9993f;
     double currentSampleRate = 48000.0;
     int currentProgram = 0;
-    bool firstBlock = true, wasBypassed = false;
+    bool firstBlock = true;
+
+    // Bypass crossfade + latency compensation. The dry path is delayed
+    // by kLatencySamples so it lines up with the wet path (Character
+    // oversampling) in every mode and in processBlockBypassed.
+    sd::dsp::BypassFader bypassFader;
+    sd::dsp::StereoDelayLine dryDelay;
+    sd::dsp::StereoDelayLine soloDelay;
+    sd::dsp::CharacterStage charStage;
+    bool prevTargetBypass = false;
+    bool bypassSettledResetDone = true;
 
     juce::ValueTree otherSlotState;
     bool slotBActive = false;
 
     std::atomic<int> soloBandIdx { 0 };
-    std::array<float, 16> soloState {};
-    float soloLastFc = -1.0f, soloLastQ = -1.0f;
-    int soloLastType = -1, soloLastSlope = -1;
-    float soloA1p = 0.0f;
-    std::array<float, 2> solo1pState {};
-    float soloA1 = 0, soloA2 = 0, soloA3 = 0, soloM0 = 1, soloM1 = 0, soloM2 = 0;
+    sd::dsp::SoloFilter soloFilter;
 
     // Ring samples are written on the audio thread and read by the editor
     // timer. atomic<float> elements (relaxed) make that race-free; on

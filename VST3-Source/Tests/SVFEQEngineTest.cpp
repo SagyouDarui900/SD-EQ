@@ -2,8 +2,11 @@
 // for SmoothedValue). Covers the dynamic-EQ dynRange=0 coefficient return,
 // slope frequency responses, and the magnitude evaluation Auto Gain uses.
 #include "../Source/dsp/SVFEQEngine.h"
+#include "../Source/dsp/CharacterStage.h"
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <vector>
 
 namespace
 {
@@ -149,6 +152,383 @@ int main()
         const float peak = sinePeak(band, 1000.0f, sr, 48000);
         check(std::isfinite(peak) && near(peak, 0.5f, 0.01f),
               "active off->on resets state and snaps smoothing");
+    }
+
+
+    // 5. Prepared (hoisted) magnitude evaluation matches the direct one
+    //    for every type/slope combination.
+    {
+        SVFBand band;
+        band.prepare(sr);
+        bool ok = true;
+        const FilterSlope slopes[6] = { FilterSlope::dB6, FilterSlope::dB12, FilterSlope::dB18,
+                                        FilterSlope::dB24, FilterSlope::dB36, FilterSlope::dB48 };
+        for (int t = 0; t < 8 && ok; ++t)
+            for (auto sl : slopes)
+            {
+                BandParams p;
+                p.type = static_cast<FilterType>(t);
+                p.freqHz = 1234.0f; p.gainDb = 5.0f; p.q = 2.3f; p.slope = sl; p.active = true;
+                const auto ec = band.prepareEvalCoeffs(p, 1.0f);
+                for (float f : { 40.0f, 100.0f, 500.0f, 1234.0f, 4000.0f, 12000.0f })
+                {
+                    const float w = std::tan(3.14159265359f * std::min(f, static_cast<float>(sr * 0.45)) / static_cast<float>(sr));
+                    const float direct = band.evalMagnitudeSq(f, p, 1.0f);
+                    const float prep = SVFBand::evalMagnitudeSqPrepared(ec, w);
+                    if (std::abs(direct - prep) > 1e-5f * std::max(1.0f, direct)) ok = false;
+                }
+            }
+        check(ok, "prepared eval matches direct eval for all types/slopes");
+    }
+
+    // 6. Dynamic tracking with the fastest attack (1 ms): control-rate
+    //    coefficients (default interval) vs per-sample reference
+    //    (interval 1). Measures trajectory deviation and time to 90%.
+    {
+        auto runBurst = [&](int interval, std::vector<float>& traj, std::vector<float>& out) {
+            SVFBand band;
+            band.prepare(sr);
+            band.setCoeffUpdateInterval(interval);
+            auto p = bell(1000.0f, 0.0f, 1.0f);
+            p.dynRangeDb = -12.0f; p.dynThreshDb = -24.0f;
+            p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+            band.setTarget(p, 1.0f);
+            traj.clear(); out.clear();
+            const int burstStart = 4800;
+            const int total = 48000;
+            for (int n = 0; n < total; ++n)
+            {
+                float x = 0.0f;
+                if (n >= burstStart)
+                    x = 0.5f * std::sin(6.28318530718f * 1000.0f * static_cast<float>(n - burstStart) / static_cast<float>(sr));
+                float l = x, r = x;
+                band.processSample(l, r, 0.0f, 0.0f);
+                traj.push_back(band.getLiveDynGainDb());
+                out.push_back(l);
+            }
+        };
+        std::vector<float> ref, test, refOut, testOut;
+        runBurst(1, ref, refOut);
+        SVFBand probe; probe.prepare(sr);
+        const int defInterval = probe.getCoeffUpdateInterval();
+        runBurst(defInterval, test, testOut);
+        float maxDev = 0.0f;
+        for (size_t i = 0; i < ref.size(); ++i)
+            maxDev = std::max(maxDev, std::abs(ref[i] - test[i]));
+        float maxOutDiff = 0.0f;
+        double sumSqDiff = 0.0, sumSqRef = 0.0;
+        for (size_t i = 0; i < refOut.size(); ++i)
+        {
+            const float d = refOut[i] - testOut[i];
+            maxOutDiff = std::max(maxOutDiff, std::abs(d));
+            sumSqDiff += static_cast<double>(d) * d;
+            sumSqRef += static_cast<double>(refOut[i]) * refOut[i];
+        }
+        const double rmsRatio = std::sqrt(sumSqDiff / std::max(1e-12, sumSqRef));
+        auto t90 = [&](const std::vector<float>& tr) {
+            const float target = tr.back() * 0.9f;
+            for (size_t i = 4800; i < tr.size(); ++i)
+                if (tr[i] <= target) return static_cast<double>(i - 4800) / sr * 1000.0;
+            return -1.0;
+        };
+        const double refT90 = t90(ref), testT90 = t90(test);
+        std::printf("  dyn atk1ms: interval=%d maxDev=%.3f dB t90 ref=%.3f ms test=%.3f ms steady ref=%.3f test=%.3f outMaxDiff=%.4f outRmsRatio=%.4f\n",
+                    defInterval, static_cast<double>(maxDev), refT90, testT90,
+                    static_cast<double>(ref.back()), static_cast<double>(test.back()),
+                    static_cast<double>(maxOutDiff), rmsRatio);
+        check(maxDev < 1.5f, "dyn 1ms attack: control-rate trajectory deviation < 1.5 dB");
+        check(maxOutDiff < 0.06f && rmsRatio < 0.05, "dyn 1ms attack: audio output tracks per-sample reference");
+        check(std::abs(testT90 - refT90) < 0.5, "dyn 1ms attack: t90 within 0.5 ms of per-sample reference");
+        check(std::abs(ref.back() - test.back()) < 0.05f, "dyn steady-state gain matches reference");
+    }
+
+    // 7. After a parameter move ends, coefficients settle to the exact
+    //    static values (final control tick after smoothing completes).
+    {
+        SVFBand moved, direct;
+        moved.prepare(sr); direct.prepare(sr);
+        auto p = bell(300.0f, 6.0f, 1.0f);
+        moved.setTarget(p, 1.0f);
+        (void) sinePeak(moved, 300.0f, sr, 4800);
+        p.freqHz = 2000.0f;
+        moved.setTarget(p, 1.0f);
+        direct.setTarget(p, 1.0f);
+        const float pm = sinePeak(moved, 2000.0f, sr, 96000);
+        const float pd = sinePeak(direct, 2000.0f, sr, 96000);
+        check(near(pm, pd, 0.005f), "coeffs settle to exact static values after a move");
+    }
+
+    // 8. HP/LP with Dyn Range set must behave exactly like Dyn Range 0
+    //    (dynamic gain never applied to cut types; no wasted recompute
+    //    may change the result).
+    {
+        SVFBand a, b;
+        a.prepare(sr); b.prepare(sr);
+        BandParams hp; hp.type = FilterType::HighPass; hp.freqHz = 200.0f; hp.q = 0.71f;
+        hp.slope = FilterSlope::dB24; hp.active = true; hp.dynThreshDb = -48.0f;
+        hp.dynRangeDb = 12.0f;
+        a.setTarget(hp, 1.0f);
+        hp.dynRangeDb = 0.0f;
+        b.setTarget(hp, 1.0f);
+        float maxDiff = 0.0f;
+        for (int n = 0; n < 48000; ++n)
+        {
+            const float x = 0.5f * std::sin(6.28318530718f * 1000.0f * static_cast<float>(n) / static_cast<float>(sr));
+            float la = x, ra = x, lb = x, rb = x;
+            a.processSample(la, ra, 0.0f, 0.0f);
+            b.processSample(lb, rb, 0.0f, 0.0f);
+            maxDiff = std::max(maxDiff, std::abs(la - lb));
+        }
+        check(maxDiff < 1e-5f, "HP with dynRange set matches dynRange=0 output");
+    }
+
+    // 9. SoloFilter: unity at centre, NaN recovery, click-free coeff change.
+    {
+        SoloFilter solo;
+        solo.prepare(sr);
+        solo.setParams(1000.0f, 1.0f, FilterType::Bell, FilterSlope::dB12);
+        float peak = 0.0f;
+        for (int n = 0; n < 48000; ++n)
+        {
+            float l = 0.5f * std::sin(6.28318530718f * 1000.0f * static_cast<float>(n) / static_cast<float>(sr));
+            float r = l;
+            solo.process(l, r, StereoMode::Stereo);
+            if (n > 43200) peak = std::max(peak, std::abs(l));
+        }
+        check(near(peak, 0.5f, 0.02f), "solo BP passes centre-frequency sine at unity");
+
+        // Poison the state, then confirm recovery to finite unity output.
+        for (int n = 0; n < 480; ++n)
+        {
+            float l = (n % 3 == 0) ? std::numeric_limits<float>::quiet_NaN()
+                    : (n % 3 == 1) ? std::numeric_limits<float>::infinity() : 1.0e30f;
+            float r = l;
+            solo.process(l, r, StereoMode::Stereo);
+        }
+        bool finite = true;
+        peak = 0.0f;
+        for (int n = 0; n < 48000; ++n)
+        {
+            float l = 0.5f * std::sin(6.28318530718f * 1000.0f * static_cast<float>(n) / static_cast<float>(sr));
+            float r = l;
+            solo.process(l, r, StereoMode::Stereo);
+            finite = finite && std::isfinite(l) && std::isfinite(r);
+            if (n > 43200) peak = std::max(peak, std::abs(l));
+        }
+        check(finite && near(peak, 0.5f, 0.02f), "solo recovers to finite unity output after NaN/Inf/huge input");
+
+        // Abrupt frequency jump: coefficient ramp keeps sample-to-sample
+        // steps close to the signal's own slope.
+        solo.setParams(1000.0f, 4.0f, FilterType::Bell, FilterSlope::dB12);
+        float prev = 0.0f, maxDelta = 0.0f;
+        for (int n = 0; n < 48000; ++n)
+        {
+            if (n == 24000) solo.setParams(6000.0f, 4.0f, FilterType::Bell, FilterSlope::dB12);
+            float l = 0.5f * std::sin(6.28318530718f * 1000.0f * static_cast<float>(n) / static_cast<float>(sr));
+            float r = l;
+            solo.process(l, r, StereoMode::Stereo);
+            if (n >= 24000 && n < 25000) maxDelta = std::max(maxDelta, std::abs(l - prev));
+            prev = l;
+        }
+        std::printf("  solo freq jump maxDelta=%.4f\n", static_cast<double>(maxDelta));
+        check(maxDelta < 0.20f, "solo coefficient change is click-free (max delta bounded)");
+    }
+
+    // 10. CharacterStage: fastTanh accuracy, constant latency, mode0
+    //     transparency, steady-state vs 1x reference, aliasing reduction.
+    {
+        float maxErr = 0.0f;
+        for (float x = -5.0f; x <= 5.0f; x += 0.001f)
+            maxErr = std::max(maxErr, std::abs(CharacterStage::fastTanh(x) - std::tanh(x)));
+        std::printf("  fastTanh maxErr=%.2e\n", static_cast<double>(maxErr));
+        check(maxErr < 3e-4f, "fastTanh matches std::tanh within 3e-4 on [-5,5]");
+        check(std::abs(CharacterStage::fastTanh(100.0f) - 1.0f) < 2e-4f, "fastTanh saturates near 1 for large input");
+
+        // Mode 0: bit-exact delay of kLatencySamples.
+        {
+            CharacterStage cs; cs.prepare(sr); cs.setMode(0);
+            float maxDiff = 0.0f;
+            std::vector<float> in(4800), out(4800);
+            for (int n = 0; n < 4800; ++n) in[static_cast<size_t>(n)] = 0.5f * std::sin(6.28318530718f * 15000.0f * static_cast<float>(n) / static_cast<float>(sr));
+            for (int n = 0; n < 4800; ++n) { float l = in[static_cast<size_t>(n)], r = l; cs.process(l, r); out[static_cast<size_t>(n)] = l; }
+            for (int n = CharacterStage::kLatencySamples; n < 4800; ++n)
+                maxDiff = std::max(maxDiff, std::abs(out[static_cast<size_t>(n)] - in[static_cast<size_t>(n - CharacterStage::kLatencySamples)]));
+            check(maxDiff < 1e-7f, "charMode 0 is a bit-exact delay (steady-state characteristic unchanged)");
+        }
+        // Latency: impulse peak at kLatencySamples in mode 1 and 2.
+        for (int mode = 1; mode <= 2; ++mode)
+        {
+            CharacterStage cs; cs.prepare(sr); cs.setMode(mode);
+            int argmax = -1; float peak = 0.0f;
+            for (int n = 0; n < 4800; ++n)
+            {
+                float l = (n == 0) ? 0.5f : 0.0f, r = l;
+                cs.process(l, r);
+                if (std::abs(l) > peak) { peak = std::abs(l); argmax = n; }
+            }
+            check(argmax == CharacterStage::kLatencySamples, mode == 1 ? "charMode 1 latency == kLatencySamples" : "charMode 2 latency == kLatencySamples");
+        }
+        // Steady-state at 100 Hz vs the previous 1x implementation.
+        for (int mode = 1; mode <= 2; ++mode)
+        {
+            CharacterStage cs; cs.prepare(sr); cs.setMode(mode);
+            const float dcCoeff = std::exp(-6.28318530718f * 5.0f / static_cast<float>(sr));
+            float dcSt = 0.0f, dcPr = 0.0f;
+            float peakNew = 0.0f, peakOld = 0.0f;
+            for (int n = 0; n < 48000; ++n)
+            {
+                const float x = 0.6f * std::sin(6.28318530718f * 100.0f * static_cast<float>(n) / static_cast<float>(sr));
+                float l = x, r = x;
+                cs.process(l, r);
+                const float xc = std::clamp(x, -2.0f, 2.0f);
+                const float y = (mode == 1) ? (xc - 0.035f * xc * xc * xc + 0.012f * xc * xc)
+                                            : (std::tanh(xc * 1.25f) + 0.025f * std::tanh(xc * xc * 1.5625f)) * 0.8f;
+                const float old = y - dcPr + dcCoeff * dcSt;
+                dcPr = y; dcSt = old;
+                if (n > 43200) { peakNew = std::max(peakNew, std::abs(l)); peakOld = std::max(peakOld, std::abs(old)); }
+            }
+            std::printf("  char mode%d 100Hz peak new=%.4f old=%.4f\n", mode, static_cast<double>(peakNew), static_cast<double>(peakOld));
+            check(std::abs(peakNew - peakOld) < 0.01f * peakOld, mode == 1 ? "charMode 1 steady-state matches 1x reference at 100 Hz" : "charMode 2 steady-state matches 1x reference at 100 Hz");
+        }
+        // Aliasing: 18 kHz sine, mode 2. At 1x the 3rd harmonic (54 kHz)
+        // folds to 6 kHz; 2x oversampling must push that alias down.
+        {
+            auto goertzel = [&](const std::vector<float>& x, float freq) {
+                const float w = 6.28318530718f * freq / static_cast<float>(sr);
+                const float cw = std::cos(w), coeff = 2.0f * cw;
+                float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f;
+                for (float v : x) { s0 = v + coeff * s1 - s2; s2 = s1; s1 = s0; }
+                const float power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+                return std::sqrt(std::max(0.0f, power)) * 2.0f / static_cast<float>(x.size());
+            };
+            const int N = 48000;
+            std::vector<float> outNew, outOld;
+            CharacterStage cs; cs.prepare(sr); cs.setMode(2);
+            const float dcCoeff = std::exp(-6.28318530718f * 5.0f / static_cast<float>(sr));
+            float dcSt = 0.0f, dcPr = 0.0f;
+            for (int n = 0; n < N; ++n)
+            {
+                const float x = 0.8f * std::sin(6.28318530718f * 18000.0f * static_cast<float>(n) / static_cast<float>(sr));
+                float l = x, r = x;
+                cs.process(l, r);
+                const float xc = std::clamp(x, -2.0f, 2.0f);
+                const float y = (std::tanh(xc * 1.25f) + 0.025f * std::tanh(xc * xc * 1.5625f)) * 0.8f;
+                const float old = y - dcPr + dcCoeff * dcSt;
+                dcPr = y; dcSt = old;
+                if (n >= N - 24000) { outNew.push_back(l); outOld.push_back(old); }
+            }
+            const float aliasNew = goertzel(outNew, 6000.0f);
+            const float aliasOld = goertzel(outOld, 6000.0f);
+            const float fundNew = goertzel(outNew, 18000.0f);
+            std::printf("  alias 6kHz: 1x=%.5f 2x=%.5f (%.1f dB down), fund=%.4f\n",
+                        static_cast<double>(aliasOld), static_cast<double>(aliasNew),
+                        static_cast<double>(20.0f * std::log10(std::max(1e-9f, aliasOld) / std::max(1e-9f, aliasNew))),
+                        static_cast<double>(fundNew));
+            check(aliasNew < aliasOld * 0.25f, "2x oversampling reduces 6 kHz alias by >12 dB");
+            check(fundNew > 0.3f, "18 kHz fundamental preserved through oversampling");
+        }
+        // Mode switch 0 -> 2 after running in mode 0: priming must make
+        // the settled output match a continuously-running stage, and the
+        // switch itself must stay click-free.
+        {
+            CharacterStage ref; ref.prepare(sr); ref.setMode(2);
+            CharacterStage sw; sw.prepare(sr); sw.setMode(0);
+            const int N = 48000, switchAt = 24000;
+            float maxDiff = 0.0f, maxDelta = 0.0f, prev = 0.0f;
+            for (int n = 0; n < N; ++n)
+            {
+                if (n == switchAt) sw.setMode(2);
+                const float x = 0.6f * std::sin(6.28318530718f * 440.0f * static_cast<float>(n) / static_cast<float>(sr))
+                              + 0.2f * std::sin(6.28318530718f * 3000.0f * static_cast<float>(n) / static_cast<float>(sr));
+                float lr = x, rr = x, ls = x, rs = x;
+                ref.process(lr, rr);
+                sw.process(ls, rs);
+                if (n >= switchAt + 4800) maxDiff = std::max(maxDiff, std::abs(lr - ls));
+                if (n >= switchAt && n < switchAt + 960) maxDelta = std::max(maxDelta, std::abs(ls - prev));
+                prev = ls;
+            }
+            std::printf("  char switch 0->2: settled maxDiff=%.5f switch maxDelta=%.4f\n",
+                        static_cast<double>(maxDiff), static_cast<double>(maxDelta));
+            check(maxDiff < 0.01f, "charMode switch-on priming matches continuous running");
+            check(maxDelta < 0.20f, "charMode switch is click-free (max delta bounded)");
+        }
+        // DC offset after settling stays near zero in mode 2.
+        {
+            CharacterStage cs; cs.prepare(sr); cs.setMode(2);
+            double sum = 0.0;
+            const int N = 48000;
+            for (int n = 0; n < N; ++n)
+            {
+                float l = 0.6f * std::sin(6.28318530718f * 440.0f * static_cast<float>(n) / static_cast<float>(sr));
+                float r = l;
+                cs.process(l, r);
+                if (n >= N - 24000) sum += l;
+            }
+            check(std::abs(sum / 24000.0) < 0.002, "charMode 2 DC offset removed by blocker");
+        }
+    }
+
+    // 11. BypassFader ramp shape and StereoDelayLine exactness.
+    {
+        BypassFader f;
+        f.prepare(sr, 0.010);
+        f.snap(0.0f);
+        f.setTarget(1.0f);
+        int steps = 0;
+        float prev = 0.0f;
+        bool monotonic = true;
+        while (f.isRamping() && steps < 10000)
+        {
+            const float m = f.getNextMix();
+            if (m < prev) monotonic = false;
+            prev = m;
+            ++steps;
+        }
+        check(monotonic && steps >= 470 && steps <= 490 && near(f.currentMix(), 1.0f, 1e-6f),
+              "bypass fader ramps 0->1 monotonically in 10 ms");
+
+        StereoDelayLine d;
+        d.prepare(32);
+        bool ok = true;
+        for (int n = 0; n < 1000; ++n)
+        {
+            float l = static_cast<float>(n), r = -static_cast<float>(n);
+            d.process(l, r);
+            const float expect = n >= 32 ? static_cast<float>(n - 32) : 0.0f;
+            if (std::abs(l - expect) > 0.0f || std::abs(r + expect) > 0.0f) ok = false;
+        }
+        check(ok, "stereo delay line delays by exactly 32 samples");
+    }
+
+    // 12. Sample-rate extremes: finite output and sane low-frequency
+    //     behaviour at 44.1/96/192 kHz; dynamic steady state matches
+    //     across rates (control interval scales with sample rate).
+    {
+        bool ok = true;
+        float dynSteady48 = 0.0f, dynSteady192 = 0.0f;
+        for (double testSr : { 44100.0, 48000.0, 96000.0, 192000.0 })
+        {
+            SVFBand band;
+            band.prepare(testSr);
+            BandParams hp; hp.type = FilterType::HighPass; hp.freqHz = 20.0f; hp.q = 0.71f;
+            hp.slope = FilterSlope::dB12; hp.active = true;
+            band.setTarget(hp, 1.0f);
+            const float peak = sinePeak(band, 20.0f, testSr, static_cast<int>(testSr));
+            ok = ok && std::isfinite(peak) && peak > 0.2f && peak < 0.45f; // ~-3 dB at fc
+            const float att10 = db(band.evalMagnitudeSq(10.0f, hp, 1.0f));
+            ok = ok && att10 < -9.0f && att10 > -15.0f; // ~-12 dB one octave below
+
+            SVFBand dyn;
+            dyn.prepare(testSr);
+            auto p = bell(1000.0f, 0.0f, 1.0f);
+            p.dynRangeDb = -12.0f; p.dynThreshDb = -24.0f; p.dynAttackMs = 1.0f;
+            dyn.setTarget(p, 1.0f);
+            (void) sinePeak(dyn, 1000.0f, testSr, static_cast<int>(testSr));
+            if (std::abs(testSr - 48000.0) < 1.0) dynSteady48 = dyn.getLiveDynGainDb();
+            if (std::abs(testSr - 192000.0) < 1.0) dynSteady192 = dyn.getLiveDynGainDb();
+        }
+        check(ok, "HP 20 Hz behaves sanely at 44.1/48/96/192 kHz");
+        check(std::abs(dynSteady48 - dynSteady192) < 0.2f, "dyn steady-state gain matches at 48 kHz and 192 kHz");
     }
 
     std::printf(failures == 0 ? "ALL PASS\n" : "%d FAILURES\n", failures);

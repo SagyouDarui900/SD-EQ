@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
+#if !defined(SD_EQ_HEADLESS_TEST)
 #include "PluginEditor.h"
+#endif
 #include "dsp/Presets.h"
 
 namespace
@@ -62,6 +64,7 @@ SDEQProcessor::SDEQProcessor()
         bp.extSc  = apvts.getRawParameterValue(p + "ext_sc");
         bp.scFlt  = apvts.getRawParameterValue(p + "sc_flt");
     }
+    setLatencySamples(kLatencySamples);
     outGainPtr  = apvts.getRawParameterValue("out_gain");
     scalePtr    = apvts.getRawParameterValue("scale");
     bypassPtr   = apvts.getRawParameterValue("bypass");
@@ -158,17 +161,31 @@ void SDEQProcessor::prepareToPlay(double sampleRate, int)
     outGainS.reset(sampleRate, 0.005);
     outGainS.setCurrentAndTargetValue(1.0f);
     firstBlock = true;
-    wasBypassed = false;
     agDirty.store(true, std::memory_order_relaxed);
     bandResetMask.store(0, std::memory_order_relaxed);
-    dcStateL = dcPrevL = dcStateR = dcPrevR = 0.0f;
-    dcCoeff = std::exp(-6.28318530718f * 5.0f / static_cast<float>(std::max(8000.0, sampleRate)));
-    soloState.fill(0.0f);
-    solo1pState.fill(0.0f);
-    soloLastFc = -1.0f;
-    soloLastQ = -1.0f;
-    soloLastType = -1;
-    soloLastSlope = -1;
+
+    // Constant latency (Character oversampling) reported for every
+    // charMode; dry and solo paths are delayed by the same amount.
+    setLatencySamples(kLatencySamples);
+    charStage.prepare(sampleRate);
+    charStage.setMode(std::clamp(static_cast<int>(charModePtr->load(std::memory_order_relaxed)), 0, 2));
+    charStage.reset(); // snap mode blends to the prepared mode
+    dryDelay.prepare(kLatencySamples);
+    soloDelay.prepare(kLatencySamples);
+    soloFilter.prepare(sampleRate);
+    bypassFader.prepare(sampleRate, 0.010);
+    prevTargetBypass = bypassPtr->load(std::memory_order_relaxed) > 0.5f;
+    bypassFader.snap(prevTargetBypass ? 0.0f : 1.0f);
+    bypassSettledResetDone = prevTargetBypass;
+
+    // Auto-Gain evaluation points are fixed: precompute tan(pi*f/sr).
+    for (int pt = 0; pt < 24; ++pt)
+    {
+        const float fEv = 80.0f * std::pow(125.0f, static_cast<float>(pt) / 23.0f);
+        agWEval[static_cast<size_t>(pt)] =
+            std::tan(3.14159265359f * std::min(fEv, static_cast<float>(sampleRate * 0.45)) / static_cast<float>(sampleRate));
+    }
+
     for (auto& v : specPreRing)  v.store(0.0f, std::memory_order_relaxed);
     for (auto& v : specPostRing) v.store(0.0f, std::memory_order_relaxed);
     specWritePos.store(0, std::memory_order_relaxed);
@@ -374,14 +391,35 @@ void SDEQProcessor::copyEnvRing(std::array<float, kEnvLen>& out) const noexcept
         out[static_cast<size_t>(i)] = envRing[static_cast<size_t>((ep + i) % kEnvLen)].load(std::memory_order_relaxed);
 }
 
+void SDEQProcessor::resetWetState() noexcept
+{
+    for (auto& b : bands) b.reset();
+    soloFilter.reset();
+    charStage.reset();
+    soloDelay.reset();
+}
+
 void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    processInternal(buffer, false);
+}
+
+void SDEQProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    // Same path as processBlock with the bypass target forced on: the
+    // dry signal keeps the reported latency and the wet path fades out
+    // over 10 ms instead of being cut instantly.
+    processInternal(buffer, true);
+}
+
+void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostBypassed)
 {
     juce::ScopedNoDenormals noDenormals;
     auto mainBus = getBusBuffer(buffer, true, 0);
     auto scBus   = getBusBuffer(buffer, true, 1);
     const int numSamples = mainBus.getNumSamples();
 
-    const bool bypassed   = bypassPtr->load(std::memory_order_relaxed) > 0.5f;
+    const bool bypassed   = hostBypassed || bypassPtr->load(std::memory_order_relaxed) > 0.5f;
     const bool soloOn     = soloPtr->load(std::memory_order_relaxed) > 0.5f;
     const bool autoGainOn = autoGainPtr->load(std::memory_order_relaxed) > 0.5f;
     const float scaleMul  = scalePtr->load(std::memory_order_relaxed) * 0.01f;
@@ -395,6 +433,8 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
     std::array<sd::dsp::BandParams, kNumBands> bpList;
     bool eqChanged = (std::abs(scaleMul - lastAgScale) > 1e-5f) || (numBands != lastAgNumBands);
+    std::array<int, kNumBands> activeIdx {};
+    int activeCount = 0;
     for (int i = 0; i < numBands; ++i)
     {
         const auto bp = getBandParamsSnapshot(i);
@@ -407,23 +447,38 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         }
         bpList[static_cast<size_t>(i)] = bp;
         bands[static_cast<size_t>(i)].setTarget(bp, scaleMul);
+        if (bp.active) activeIdx[static_cast<size_t>(activeCount++)] = i;
     }
     if (eqChanged) { lastAgScale = scaleMul; agDirty.store(true, std::memory_order_relaxed); }
 
     // exchange(false) so a message-thread store(true) during the
     // computation is not lost: it stays set and recomputes next block.
+    // Band-side quantities (pow/sin/tan/sqrt) are computed once per band
+    // into EvalCoeffs; the 24-point loop is then plain arithmetic with
+    // precomputed tan values, so the synchronous recalculation costs a
+    // few microseconds worst-case (measured; see DSP bench) and needs
+    // no splitting across blocks.
     if (autoGainOn && agDirty.exchange(false, std::memory_order_relaxed))
     {
+        std::array<sd::dsp::SVFBand::EvalCoeffs, kNumBands> agCoeffs;
+        std::array<bool, kNumBands> agUse {};
+        for (int i = 0; i < numBands; ++i)
+        {
+            const auto& bp = bpList[static_cast<size_t>(i)];
+            agUse[static_cast<size_t>(i)] = bp.active
+                && bp.type != sd::dsp::FilterType::HighPass && bp.type != sd::dsp::FilterType::LowPass;
+            if (agUse[static_cast<size_t>(i)])
+                agCoeffs[static_cast<size_t>(i)] = bands[static_cast<size_t>(i)].prepareEvalCoeffs(bp, scaleMul);
+        }
         float sumDb = 0.0f;
         for (int pt = 0; pt < 24; ++pt)
         {
-            const float fEv = 80.0f * std::pow(125.0f, static_cast<float>(pt) / 23.0f);
             float m1 = 1.0f, m2 = 1.0f;
             for (int i = 0; i < numBands; ++i)
             {
+                if (!agUse[static_cast<size_t>(i)]) continue;
                 const auto& bp = bpList[static_cast<size_t>(i)];
-                if (!bp.active || (bp.type == sd::dsp::FilterType::HighPass || bp.type == sd::dsp::FilterType::LowPass)) continue;
-                const float msq = bands[static_cast<size_t>(i)].evalMagnitudeSq(fEv, bp, scaleMul);
+                const float msq = sd::dsp::SVFBand::evalMagnitudeSqPrepared(agCoeffs[static_cast<size_t>(i)], agWEval[static_cast<size_t>(pt)]);
                 if (bp.stereo == sd::dsp::StereoMode::Stereo) { m1 *= msq; m2 *= msq; }
                 else if (bp.stereo == sd::dsp::StereoMode::Mid || bp.stereo == sd::dsp::StereoMode::Left) m1 *= msq;
                 else m2 *= msq;
@@ -437,71 +492,47 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     autoGainDb.store(agDb, std::memory_order_relaxed);
 
     const float outTarget = juce::Decibels::decibelsToGain(outGainPtr->load(std::memory_order_relaxed) + agDb);
-    if (firstBlock || (wasBypassed && !bypassed))
+    charStage.setMode(charMode);
+
+    if (firstBlock)
     {
         outGainS.setCurrentAndTargetValue(outTarget);
-        if (wasBypassed && !bypassed)
-        {
-            for (auto& b : bands) b.reset();
-            dcStateL = dcPrevL = dcStateR = dcPrevR = 0.0f;
-        }
+        bypassFader.snap(bypassed ? 0.0f : 1.0f);
+        prevTargetBypass = bypassed;
+        bypassSettledResetDone = bypassed;
         firstBlock = false;
     }
     else
     {
-        outGainS.setTargetValue(outTarget);
+        if (bypassed != prevTargetBypass)
+        {
+            bypassFader.setTarget(bypassed ? 0.0f : 1.0f);
+            if (!bypassed)
+            {
+                // Fade-in starts from clean state, as the old instant
+                // unbypass did, but the crossfade hides the restart.
+                resetWetState();
+                outGainS.setCurrentAndTargetValue(outTarget);
+                bypassSettledResetDone = false;
+            }
+            prevTargetBypass = bypassed;
+        }
+        else
+        {
+            outGainS.setTargetValue(outTarget);
+        }
     }
-    wasBypassed = bypassed;
-    // Solo and bypass do not consume outGainS per sample; advance it here so
-    // releasing solo/bypass does not start from a stale gain value.
-    if (bypassed || soloOn)
+    // The wet path is processed while the crossfade mix is above zero;
+    // solo and settled bypass do not consume outGainS per sample, so
+    // advance it here to avoid a stale gain on release.
+    const bool wetActive = bypassFader.isRamping() || bypassFader.currentMix() > 0.0f;
+    if (!wetActive || soloOn)
         outGainS.skip(numSamples);
 
     const int sbIdx = std::clamp(soloBandIdx.load(std::memory_order_relaxed), 0, numBands - 1);
     const auto& sb = bpList[static_cast<size_t>(sbIdx)];
-    const int sTy = (sb.type == sd::dsp::FilterType::LowShelf || sb.type == sd::dsp::FilterType::LowPass) ? 4
-                  : (sb.type == sd::dsp::FilterType::HighShelf || sb.type == sd::dsp::FilterType::HighPass) ? 3 : 0;
-    const int sbSlope = static_cast<int>(sb.slope);
-    // Same stage / 1-pole rules as the main path (SVFBand): 48 dB -> 4 stages,
-    // 24/36 dB -> 2 stages, otherwise 1 stage; HP/LP at 6 dB is 1-pole only,
-    // 18/36 dB adds one 1-pole stage after the SVF stages. BPF solo never uses 1-pole.
-    const bool soloIsHpLp = (sTy == 3 || sTy == 4);
-    const bool soloIs1Pole = soloIsHpLp && sb.slope == sd::dsp::FilterSlope::dB6;
-    const bool soloHasOddPole = soloIsHpLp && (sb.slope == sd::dsp::FilterSlope::dB18 || sb.slope == sd::dsp::FilterSlope::dB36);
-    const int soloNumStages = soloIs1Pole ? 0 : (sb.slope == sd::dsp::FilterSlope::dB48 ? 4 : (sb.slope == sd::dsp::FilterSlope::dB24 || sb.slope == sd::dsp::FilterSlope::dB36) ? 2 : 1);
-    if (soloOn && !bypassed)
-    {
-        if (std::abs(sb.freqHz - soloLastFc) > 0.01f || std::abs(sb.q - soloLastQ) > 0.001f || sTy != soloLastType || sbSlope != soloLastSlope)
-        {
-            const float fc = std::clamp(sb.freqHz, 20.0f, static_cast<float>(currentSampleRate * 0.45));
-            const float w0 = 6.28318530718f * fc / static_cast<float>(currentSampleRate);
-            const float g = std::tan(0.5f * w0);
-            const float k = 1.0f / std::clamp(sb.q, 0.15f, 12.0f);
-            soloA1 = 1.0f / (1.0f + g * (g + k));
-            soloA2 = g * soloA1;
-            soloA3 = g * soloA2;
-            if (sTy == 3) { soloM0 = 1.0f; soloM1 = -k; soloM2 = -1.0f; }
-            else if (sTy == 4) { soloM0 = 0.0f; soloM1 = 0.0f; soloM2 = 1.0f; }
-            else { soloM0 = 0.0f; soloM1 = k; soloM2 = 0.0f; }
-            if (soloIs1Pole || soloHasOddPole)
-            {
-                const float g1p = std::tan(0.5f * w0);
-                soloA1p = g1p / (1.0f + g1p);
-            }
-            // Reset solo state only when the stage count or 1-pole use changes;
-            // fc/Q-only changes keep the state to avoid clicks.
-            const bool oldIsHpLp = (soloLastType == 3 || soloLastType == 4);
-            const bool oldIs1Pole = oldIsHpLp && soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB6);
-            const bool oldHasOddPole = oldIsHpLp && (soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB18) || soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB36));
-            const int oldNumStages = oldIs1Pole ? 0 : (soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB48) ? 4 : (soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB24) || soloLastSlope == static_cast<int>(sd::dsp::FilterSlope::dB36)) ? 2 : 1);
-            if (soloNumStages != oldNumStages || (soloIs1Pole || soloHasOddPole) != (oldIs1Pole || oldHasOddPole))
-            {
-                soloState.fill(0.0f);
-                solo1pState.fill(0.0f);
-            }
-            soloLastFc = sb.freqHz; soloLastQ = sb.q; soloLastType = sTy; soloLastSlope = sbSlope;
-        }
-    }
+    if (soloOn)
+        soloFilter.setParams(sb.freqHz, sb.q, sb.type, sb.slope);
 
     const int mainCh = mainBus.getNumChannels();
     auto* chL = mainCh >= 1 ? mainBus.getWritePointer(0) : nullptr;
@@ -519,54 +550,6 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     float pkL = 0.0f, pkR = 0.0f;
     int wp = specWritePos.load(std::memory_order_relaxed);
 
-    auto tickSolo = [&](float x, int stage, int stOff) -> float
-    {
-        const int idx = stage * 4 + stOff;
-        float ic1 = soloState[static_cast<size_t>(idx)];
-        float ic2 = soloState[static_cast<size_t>(idx + 1)];
-        const float v3 = x - ic2;
-        const float v1 = soloA1 * ic1 + soloA2 * v3;
-        const float v2 = ic2 + soloA2 * ic1 + soloA3 * v3;
-        ic1 = 2.0f * v1 - ic1; ic2 = 2.0f * v2 - ic2;
-        soloState[static_cast<size_t>(idx)] = ic1;
-        soloState[static_cast<size_t>(idx + 1)] = ic2;
-        return soloM0 * x + soloM1 * v1 + soloM2 * v2;
-    };
-
-    // 1-pole solo tick, same formula as SVFBand::tick1PoleWithCoeff (written out
-    // here because that function is private). isHP is true for solo type HP (3).
-    auto tickSolo1p = [&](float x, float& z1) -> float
-    {
-        const float v = (x - z1) * soloA1p;
-        const float lp = v + z1;
-        z1 = lp + v;
-        return (sTy == 3) ? (x - lp) : lp;
-    };
-
-    auto applySolo = [&](float x, int stOff, int p1Idx) -> float
-    {
-        if (soloIs1Pole)
-            return tickSolo1p(x, solo1pState[static_cast<size_t>(p1Idx)]);
-        for (int st = 0; st < soloNumStages; ++st)
-            x = tickSolo(x, st, stOff);
-        if (soloHasOddPole)
-            x = tickSolo1p(x, solo1pState[static_cast<size_t>(p1Idx)]);
-        return x;
-    };
-
-    auto applyChar = [&](float x, float& dcSt, float& dcPr) -> float
-    {
-        const float xc = std::clamp(x, -2.0f, 2.0f);
-        float y = x;
-        if (charMode == 1)
-            y = xc - 0.035f * xc * xc * xc + 0.012f * xc * xc;
-        else
-            y = (std::tanh(xc * 1.25f) + 0.025f * std::tanh(xc * xc * 1.5625f)) * 0.8f;
-        const float out = y - dcPr + dcCoeff * dcSt;
-        dcPr = y; dcSt = out;
-        return out;
-    };
-
     for (int s = 0; s < numSamples; ++s)
     {
         float l = std::isfinite(chL[s]) ? chL[s] : 0.0f;
@@ -578,30 +561,33 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         preMEnv += (inM * inM - preMEnv) * deltaC;
         preSEnv += (inS * inS - preSEnv) * deltaC;
 
-        if (!bypassed)
+        float dryL = l, dryR = r;
+        dryDelay.process(dryL, dryR);
+
+        const float mix = bypassFader.getNextMix();
+        float outL = dryL, outR = dryR;
+        if (mix > 0.0f)
         {
+            float wetL = l, wetR = r;
             if (soloOn)
             {
-                if (sb.stereo == sd::dsp::StereoMode::Stereo) { l = applySolo(l, 0, 0); r = applySolo(r, 2, 1); }
-                else if (sb.stereo == sd::dsp::StereoMode::Mid) { const float m = applySolo(0.5f * (l + r), 0, 0); l = m; r = m; }
-                else if (sb.stereo == sd::dsp::StereoMode::Side) { const float sd = applySolo(0.5f * (l - r), 2, 1); l = sd; r = -sd; }
-                else if (sb.stereo == sd::dsp::StereoMode::Left) { l = applySolo(l, 0, 0); r = 0.0f; }
-                else { l = 0.0f; r = applySolo(r, 2, 1); }
+                soloFilter.process(wetL, wetR, sb.stereo);
+                soloDelay.process(wetL, wetR);
             }
             else
             {
-                for (int bi = 0; bi < numBands; ++bi) bands[static_cast<size_t>(bi)].processSample(l, r, scL, scR);
+                for (int ai = 0; ai < activeCount; ++ai)
+                    bands[static_cast<size_t>(activeIdx[static_cast<size_t>(ai)])].processSample(wetL, wetR, scL, scR);
                 const float og = outGainS.getNextValue();
-                l *= og; r *= og;
-                if (charMode > 0)
-                {
-                    l = applyChar(l, dcStateL, dcPrevL);
-                    r = applyChar(r, dcStateR, dcPrevR);
-                }
+                wetL *= og; wetR *= og;
+                charStage.process(wetL, wetR);
             }
+            wetL = std::clamp(wetL, -4.0f, 4.0f);
+            wetR = std::clamp(wetR, -4.0f, 4.0f);
+            outL = dryL + (wetL - dryL) * mix;
+            outR = dryR + (wetR - dryR) * mix;
         }
-
-        if (!bypassed) { l = std::clamp(l, -4.0f, 4.0f); r = std::clamp(r, -4.0f, 4.0f); }
+        l = outL; r = outR;
 
         chL[s] = l;
         if (chR) chR[s] = r;
@@ -623,6 +609,14 @@ void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             envWritePos.store((ep + 1) % kEnvLen, std::memory_order_relaxed);
             envAcc = 0.0f; envCnt = 0;
         }
+    }
+
+    // Once the fade-out has fully settled, clear the wet state so the
+    // next fade-in starts clean (it resets again at fade-in start).
+    if (!bypassFader.isRamping() && bypassFader.currentMix() <= 0.0f && !bypassSettledResetDone)
+    {
+        resetWetState();
+        bypassSettledResetDone = true;
     }
 
     specWritePos.store(wp, std::memory_order_relaxed);
@@ -671,5 +665,12 @@ void SDEQProcessor::setStateInformation(const void* data, int sizeInBytes)
     }
 }
 
-juce::AudioProcessorEditor* SDEQProcessor::createEditor() { return new SDEQEditor(*this); }
+juce::AudioProcessorEditor* SDEQProcessor::createEditor()
+{
+#if defined(SD_EQ_HEADLESS_TEST)
+    return nullptr; // processor test build: no editor linked
+#else
+    return new SDEQEditor(*this);
+#endif
+}
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new SDEQProcessor(); }

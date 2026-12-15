@@ -60,4 +60,14 @@ if(SD_EQ_BUILD_TESTS)
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
     add_test(NAME SD_EQ_DspTest COMMAND SD_EQ_DspTest)
+
+    # Processor-level tests (latency, bypass crossfade, Character steady
+    # state). Built headless: SD_EQ_HEADLESS_TEST keeps the editor out.
+    add_executable(SD_EQ_ProcessorTest Tests/ProcessorTest.cpp Source/PluginProcessor.cpp)
+    target_compile_definitions(SD_EQ_ProcessorTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 SD_EQ_HEADLESS_TEST=1)
+    target_link_libraries(SD_EQ_ProcessorTest PRIVATE
+        juce::juce_audio_processors
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+    add_test(NAME SD_EQ_ProcessorTest COMMAND SD_EQ_ProcessorTest)
 endif()
