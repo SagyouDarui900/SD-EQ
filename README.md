@@ -7,7 +7,7 @@ SD-EQ は、REAPER 用 JSFX と VST3 の両方で動作するパラメトリッ�
 - フォーマット: JSFX、VST3
 - 対応 OS: Windows（VST3 のビルドと配布バイナリ）、REAPER が動作する環境（JSFX）
 - フレームワーク: JUCE 8（VST3）、C++20
-- バージョン: 1.1.10
+- バージョン: 1.1.11
 - ライセンス: 本体コードは MIT ライセンス。JUCE 8 でビルドした VST3 バイナリは GNU General Public License v3 で配布します。
 
 ## 主な機能

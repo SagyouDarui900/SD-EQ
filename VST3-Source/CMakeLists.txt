@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SD_EQ VERSION 1.1.10)
+project(SD_EQ VERSION 1.1.11)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_subdirectory(JUCE)
 
 juce_add_plugin(SD_EQ
-    VERSION 1.1.10
+    VERSION 1.1.11
     COMPANY_NAME "SD-Audio"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
