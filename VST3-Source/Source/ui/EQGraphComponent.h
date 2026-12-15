@@ -54,11 +54,25 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+        const float sc = lnfRef.getUiScale();
         const auto bounds = getLocalBounds().toFloat();
         const auto inner = bounds.reduced(2.0f);
 
+        // Frame: edges snapped for the actual scaled width and stroked as
+        // a path, so the centreline sits on a pixel centre or boundary
+        // instead of straddling pixels. The rect is inset by half the
+        // width first so the stroke stays inside the component bounds,
+        // as the former drawRect did.
+        const float frameW = strokeWidth(kLineMid, sc);
+        auto frameRect = bounds.reduced(frameW * 0.5f);
+        frameRect.setX(snapForWidth(frameRect.getX(), frameW));
+        frameRect.setY(snapForWidth(frameRect.getY(), frameW));
+        frameRect.setRight(snapForWidth(frameRect.getRight(), frameW));
+        frameRect.setBottom(snapForWidth(frameRect.getBottom(), frameW));
+        juce::Path frame;
+        frame.addRectangle(frameRect);
         g.setColour(palette.borderLine);
-        g.drawRect(bounds, 1.5f);
+        g.strokePath(frame, decorStroke(frameW));
         g.setColour(palette.baseBg);
         g.fillRect(inner);
 
@@ -170,21 +184,36 @@ public:
         }
 
         // 4. Grid & Registration Marks
+        // Background grid lines stay 1 physical pixel wide at any display
+        // scale (they are not part of the decoration line-width
+        // hierarchy): the width is 1/renderScale logical units and each
+        // line centre is snapped in physical pixel space.
+        const float renderScale = juce::Component::getApproximateScaleFactorForComponent(this);
+        const float hairW = 1.0f / renderScale;
         g.setColour(palette.borderLine);
         for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
-            g.drawVerticalLine(static_cast<int>(freqToX(f, gx, gw)), gy, gBot);
-        for (float db : { -12.0f, -6.0f, 6.0f, 12.0f })
-            g.drawHorizontalLine(static_cast<int>(dbToY(db, gy, gh)), gx, gx + gw);
-        g.setColour(palette.textMain);
-        g.drawHorizontalLine(static_cast<int>(ly0), gx, gx + gw);
-        for (float f : { 100.0f, 1000.0f, 10000.0f })
         {
-            const float rx = freqToX(f, gx, gw);
-            g.drawLine(rx - 3.0f, ly0, rx + 3.0f, ly0, 1.0f);
-            g.drawLine(rx, ly0 - 3.0f, rx, ly0 + 3.0f, 1.0f);
+            const float x = snapForWidthScaled(freqToX(f, gx, gw), hairW, renderScale);
+            g.drawLine(x, gy, x, gBot, hairW);
+        }
+        for (float db : { -12.0f, -6.0f, 6.0f, 12.0f })
+        {
+            const float y = snapForWidthScaled(dbToY(db, gy, gh), hairW, renderScale);
+            g.drawLine(gx, y, gx + gw, y, hairW);
+        }
+        g.setColour(palette.textMain);
+        {
+            const float y0 = snapForWidthScaled(ly0, hairW, renderScale);
+            g.drawLine(gx, y0, gx + gw, y0, hairW);
+            for (float f : { 100.0f, 1000.0f, 10000.0f })
+            {
+                const float rx = snapForWidthScaled(freqToX(f, gx, gw), hairW, renderScale);
+                g.drawLine(rx - 3.0f, y0, rx + 3.0f, y0, hairW);
+                g.drawLine(rx, y0 - 3.0f, rx, y0 + 3.0f, hairW);
+            }
         }
 
-        g.setFont(lnfRef.monoFont(11.0f));
+        g.setFont(lnfRef.monoFont(11.0f * sc));
         g.drawText("100", static_cast<int>(freqToX(100, gx, gw)) + 3, static_cast<int>(gBot - 14), 28, 12, juce::Justification::left);
         g.drawText("1k",  static_cast<int>(freqToX(1000, gx, gw)) + 3, static_cast<int>(gBot - 14), 24, 12, juce::Justification::left);
         g.drawText("10k", static_cast<int>(freqToX(10000, gx, gw)) + 3, static_cast<int>(gBot - 14), 28, 12, juce::Justification::left);
@@ -196,10 +225,10 @@ public:
         if (showPre)
         {
             g.setColour(juce::Colour(0xFF73685E));
-            g.strokePath(preLine, juce::PathStrokeType(1.0f));
+            g.strokePath(preLine, decorStroke(strokeWidth(kLineSub, sc)));
         }
         g.setColour(juce::Colour(0xFFADA6A0));
-        g.strokePath(postLine, juce::PathStrokeType(1.0f));
+        g.strokePath(postLine, decorStroke(strokeWidth(kLineSub, sc)));
 
         auto strokeArr = [&](const std::array<float, kPts + 1>& arr, juce::Colour col, float w)
         {
@@ -212,21 +241,20 @@ public:
                 else         p.lineTo(px, py);
             }
             g.setColour(col);
-            g.strokePath(p, juce::PathStrokeType(w, juce::PathStrokeType::mitered,
-                                                 juce::PathStrokeType::butt));
+            g.strokePath(p, decorStroke(w));
         };
 
-        strokeArr(psy, palette.subDecor, 1.0f);
+        strokeArr(psy, palette.subDecor, strokeWidth(kLineSub, sc));
         if (hasMS)
         {
-            strokeArr(py2, bypassed ? palette.borderLine : palette.textMain, 1.5f);
-            g.setFont(lnfRef.monoFont(10.0f));
+            strokeArr(py2, bypassed ? palette.borderLine : palette.textMain, strokeWidth(kLineMid, sc));
+            g.setFont(lnfRef.monoFont(10.0f * sc));
             g.setColour(palette.mainAccent); g.fillRect(gx + gw - 74.0f, gy + 5.0f, 8.0f, 3.0f);
             g.setColour(palette.textMain);   g.drawText("M/L", static_cast<int>(gx + gw - 64.0f), static_cast<int>(gy + 1.0f), 22, 12, juce::Justification::left);
             g.setColour(palette.textMain);   g.fillRect(gx + gw - 40.0f, gy + 5.0f, 8.0f, 3.0f);
             g.drawText("S/R", static_cast<int>(gx + gw - 30.0f), static_cast<int>(gy + 1.0f), 22, 12, juce::Justification::left);
         }
-        strokeArr(py1, bypassed ? palette.borderLine : palette.mainAccent, 2.0f);
+        strokeArr(py1, bypassed ? palette.borderLine : palette.mainAccent, strokeWidth(kLineMain, sc));
 
         // 6. Band Nodes
         for (int b = 0; b < numBands; ++b)
@@ -250,7 +278,7 @@ public:
             }
 
             const float rad = isSel ? 8.5f : 6.0f;
-            if (isSel) { g.setColour(palette.subDecor); drawHexagon(g, nx, ny, rad + 2.6f, false, 1.5f); }
+            if (isSel) { g.setColour(palette.subDecor); drawHexagon(g, nx, ny, rad + 2.6f, false, strokeWidth(kLineMid, sc)); }
             g.setColour(bp.active ? (isSel ? palette.textMain : palette.mainAccent) : palette.borderLine);
             drawHexagon(g, nx, ny, rad, true);
             g.setColour(palette.baseBg);
@@ -264,7 +292,7 @@ public:
                                 : bp.stereo == sd::dsp::StereoMode::Side ? "S"
                                 : bp.stereo == sd::dsp::StereoMode::Left ? "L" : "R";
                 g.setColour(palette.textMain);
-                g.setFont(lnfRef.monoFont(11.0f));
+                g.setFont(lnfRef.monoFont(11.0f * sc));
                 g.drawText(tag, static_cast<int>(nx + rad + 2), static_cast<int>(ny - 6), 14, 12, juce::Justification::left);
             }
         }
@@ -283,7 +311,7 @@ public:
                                    + " (" + notes[n] + juce::String(oct) + ") "
                                    + (hdb >= 0 ? "+" : "") + juce::String(hdb, 1) + " dB";
             g.setColour(palette.textMain);
-            g.setFont(lnfRef.monoFont(11.0f));
+            g.setFont(lnfRef.monoFont(11.0f * sc));
             g.drawText(txt, static_cast<int>(gx + 34), static_cast<int>(gy + 2), 180, 14, juce::Justification::left);
         }
     }

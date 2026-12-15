@@ -9,12 +9,12 @@ namespace
 struct Layout
 {
     float sc = 1.0f, ox = 0.0f, oy = 0.0f;
-    float sidebarW = 164.0f, mainX = 164.0f, mainW = 696.0f;
+    float sidebarW = sd::ui::kSidebarW, mainX = 164.0f, mainW = 696.0f;
     float c1x = 178.0f, c2x = 403.0f, c3x = 628.0f, colW = 218.0f;
     float headerY = 6.0f, headerH = 16.0f;
     float graphX = 178.0f, graphY = 28.0f, graphW = 536.0f, graphH = 232.0f;
     float meterX = 728.0f, meterW = 118.0f;
-    float dividerY = 268.0f, colHeaderY = 276.0f, colHeaderH = 19.0f, controlsTop = 300.0f;
+    float dividerY = 268.0f, colHeaderY = 276.0f, colHeaderH = sd::ui::kHeaderBandH, controlsTop = 300.0f;
     float knobTopY = 336.0f, knobBotY = 410.0f;
     float bottomBtnY = 480.0f;
     float kr2 = 22.0f, kr3 = 17.5f;
@@ -44,19 +44,6 @@ Layout computeLayout(int width, int height)
     return l;
 }
 
-// Chamfered rectangle: top-right corner cut at 45 degrees (Y2K header shape).
-void drawChamferedRect(juce::Graphics& g, float x, float y, float w, float h, float ch)
-{
-    juce::Path p;
-    p.startNewSubPath(x, y);
-    p.lineTo(x + w - ch, y);
-    p.lineTo(x + w, y + ch);
-    p.lineTo(x + w, y + h);
-    p.lineTo(x, y + h);
-    p.closeSubPath();
-    g.fillPath(p);
-}
-
 // Signed one-decimal dB readout; values that round to zero never show "-0.0".
 juce::String signedDb(float v)
 {
@@ -68,8 +55,7 @@ void initRotary(juce::Slider& s, juce::Component& parent)
 {
     s.setSliderStyle(juce::Slider::RotaryVerticalDrag);
     s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    s.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f,
-                          juce::MathConstants<float>::pi * 2.75f, true);
+    s.setRotaryParameters(sd::ui::kKnobStartAngle, sd::ui::kKnobEndAngle, true);
     parent.addAndMakeVisible(s);
 }
 
@@ -598,6 +584,9 @@ void SDEQEditor::paint(juce::Graphics& g)
         const float cellD = std::sqrt(3.0f) * hexR + 2.2f * sc;
         const float stepX = cellD * 0.8660254f, stepY = cellD * 0.5f;
         const float baseX = ox + 40.0f * sc, baseY = oy + 288.0f * sc;
+        const float midW = ui::strokeWidth(ui::kLineMid, sc);
+        const float subW = ui::strokeWidth(ui::kLineSub, sc);
+        const float mainLineW = ui::strokeWidth(ui::kLineMain, sc);
         for (int i = 0; i < 5; ++i)
         {
             const float cx = baseX + stepX * static_cast<float>(i);
@@ -605,87 +594,109 @@ void SDEQEditor::paint(juce::Graphics& g)
             const bool darkCell = (i == 0 || i == 2 || i == 4); // ends + centre
             if (darkCell)
                 ui::drawHoneycombCell(g, cx, cy, hexR, pal.headerBandBg, pal.textInverted,
-                                      1.5f * sc);
+                                      midW);
             else
                 ui::drawHoneycombCell(g, cx, cy, hexR, pal.textInverted, pal.headerBandBg,
-                                      1.5f * sc, true, pal.mainAccent, 3.0f * sc);
+                                      midW, true, pal.mainAccent, 3.0f * sc, subW);
         }
 
         // Double parallel frame over the top and right of the rosette.
-        // Main line 2.0 px (pixel-snapped to a boundary), auxiliary 1.0 px
-        // offset 3.5 px inside; corner shifts use tan(22.5 deg) so the
-        // perpendicular spacing is identical on every segment.
+        // Main line kLineMain, auxiliary kLineSub offset 3.5 px inside;
+        // corner shifts use tan(22.5 deg) so the perpendicular spacing is
+        // identical on every segment. The horizontal and vertical runs are
+        // pixel-snapped for their actual scaled width, and the 45-degree
+        // endpoints are derived from the snapped runs so dx == dy holds.
         const float off = 3.5f * sc;
         const float shift = ui::kTan22_5 * off;
-        const float frameTop = ui::snapEven(oy + 266.0f * sc);
-        const float frameRight = ui::snapEven(ox + 144.0f * sc);
+        const float frameTop = ui::snapForWidth(oy + 266.0f * sc, mainLineW);
+        const float frameRight = ui::snapForWidth(ox + 144.0f * sc, mainLineW);
+        const float bendTopX = ox + 126.0f * sc;
+        const float bendTopY = frameTop + (frameRight - bendTopX);
+        const float endX = ox + 132.0f * sc, endY = oy + 360.0f * sc;
+        const float bendBotY = endY - (frameRight - endX);
         ui::strokePolyline(g,
             { { ox + 18.0f * sc, frameTop },
-              { ox + 126.0f * sc, frameTop },
-              { frameRight, oy + 284.0f * sc },
-              { frameRight, oy + 348.0f * sc },
-              pt(132.0f, 360.0f) },
-            pal.textInverted, 2.0f * sc);
+              { bendTopX, frameTop },
+              { frameRight, bendTopY },
+              { frameRight, bendBotY },
+              { endX, endY } },
+            pal.textInverted, mainLineW);
+        const float auxTop = ui::snapForWidth(frameTop + off, subW);
+        const float auxRight = ui::snapForWidth(frameRight - off, subW);
+        const float auxBendTopY = auxTop + (auxRight - (bendTopX - shift));
+        const float auxEndX = endX - shift, auxEndY = endY - off;
+        const float auxBendBotY = auxEndY - (auxRight - auxEndX);
         ui::strokePolyline(g,
-            { { ox + 18.0f * sc, ui::snapOdd(frameTop + off) },
-              { ox + 126.0f * sc - shift, ui::snapOdd(frameTop + off) },
-              { ui::snapOdd(frameRight - off), oy + 284.0f * sc + shift },
-              { ui::snapOdd(frameRight - off), oy + 348.0f * sc - shift },
-              { ox + 132.0f * sc - shift, oy + 360.0f * sc - off } },
-            pal.subDecor, 1.0f * sc);
+            { { ox + 18.0f * sc, auxTop },
+              { bendTopX - shift, auxTop },
+              { auxRight, auxBendTopY },
+              { auxRight, auxBendBotY },
+              { auxEndX, auxEndY } },
+            pal.subDecor, subW);
         ui::drawVia(g, ox + 18.0f * sc, frameTop, 5.0f * sc, pal.textInverted);
-        ui::drawVia(g, ox + 132.0f * sc, oy + 360.0f * sc, 5.0f * sc, pal.textInverted);
+        ui::drawVia(g, endX, endY, 5.0f * sc, pal.textInverted);
 
         // Corner gusset in the pocket right of the frame's 45-degree bend.
         ui::drawCornerGusset(g, pt(146.0f, 264.0f), 14.0f * sc, 1.0f, 1.0f,
-                             pal.textInverted, 1.0f * sc, true, 3.0f * sc);
+                             pal.textInverted, subW, true, 3.0f * sc, subW);
 
-        // Parallel bus traces below the rosette (2.0 + 1.0 px, 3.5 px apart).
-        const float bus1Y = ui::snapEven(oy + 378.0f * sc);
+        // Parallel bus traces below the rosette (kLineMain + kLineSub,
+        // 3.5 px apart). Each 45-degree end is derived from the snapped
+        // horizontal run so the bend keeps dx == dy.
+        const float bus1Y = ui::snapForWidth(oy + 378.0f * sc, mainLineW);
+        const float bus1EndY = bus1Y + 12.0f * sc;
         ui::strokePolyline(g,
-            { { ox + 18.0f * sc, bus1Y }, { ox + 96.0f * sc, bus1Y }, pt(108.0f, 390.0f) },
-            pal.textInverted, 2.0f * sc);
+            { { ox + 18.0f * sc, bus1Y }, { ox + 96.0f * sc, bus1Y },
+              { ox + 108.0f * sc, bus1EndY } },
+            pal.textInverted, mainLineW);
+        const float auxBus1Y = ui::snapForWidth(bus1Y + off, subW);
         ui::strokePolyline(g,
-            { { ox + 18.0f * sc, ui::snapOdd(bus1Y + off) },
-              { ox + 96.0f * sc - shift, ui::snapOdd(bus1Y + off) },
-              { ox + 108.0f * sc - shift, oy + 390.0f * sc + off } },
-            pal.subDecor, 1.0f * sc);
-        ui::drawVia(g, ox + 108.0f * sc, oy + 390.0f * sc, 5.0f * sc, pal.textInverted);
+            { { ox + 18.0f * sc, auxBus1Y },
+              { ox + 96.0f * sc - shift, auxBus1Y },
+              { ox + 108.0f * sc - shift, auxBus1Y + 12.0f * sc } },
+            pal.subDecor, subW);
+        ui::drawVia(g, ox + 108.0f * sc, bus1EndY, 5.0f * sc, pal.textInverted);
 
-        const float bus2Y = ui::snapEven(oy + 404.0f * sc);
+        const float bus2Y = ui::snapForWidth(oy + 404.0f * sc, mainLineW);
+        const float bus2EndY = bus2Y + 12.0f * sc;
         ui::strokePolyline(g,
-            { { ox + 18.0f * sc, bus2Y }, { ox + 76.0f * sc, bus2Y }, pt(88.0f, 416.0f) },
-            pal.textInverted, 2.0f * sc);
+            { { ox + 18.0f * sc, bus2Y }, { ox + 76.0f * sc, bus2Y },
+              { ox + 88.0f * sc, bus2EndY } },
+            pal.textInverted, mainLineW);
+        const float auxBus2Y = ui::snapForWidth(bus2Y + off, subW);
         ui::strokePolyline(g,
-            { { ox + 18.0f * sc, ui::snapOdd(bus2Y + off) },
-              { ox + 76.0f * sc - shift, ui::snapOdd(bus2Y + off) },
-              { ox + 88.0f * sc - shift, oy + 416.0f * sc + off } },
-            pal.subDecor, 1.0f * sc);
-        ui::drawVia(g, ox + 88.0f * sc, oy + 416.0f * sc, 5.0f * sc, pal.textInverted);
+            { { ox + 18.0f * sc, auxBus2Y },
+              { ox + 76.0f * sc - shift, auxBus2Y },
+              { ox + 88.0f * sc - shift, auxBus2Y + 12.0f * sc } },
+            pal.subDecor, subW);
+        ui::drawVia(g, ox + 88.0f * sc, bus2EndY, 5.0f * sc, pal.textInverted);
 
         // Small gusset in the lower-left corner of the decoration zone.
         ui::drawCornerGusset(g, pt(18.0f, 444.0f), 14.0f * sc, 1.0f, -1.0f,
-                             pal.subDecor, 1.0f * sc, true, 3.0f * sc);
+                             pal.subDecor, subW, true, 3.0f * sc, subW);
 
         // Fading via array at the lower right (alpha 1.00/0.72/0.45/0.22).
-        ui::drawFadeVias(g, ox + 148.0f * sc, oy + 382.0f * sc, sc, pal.textInverted);
+        ui::drawFadeVias(g, ox + 148.0f * sc, oy + 382.0f * sc, 11.0f, sc, pal.textInverted);
     }
 
     // Short PCB traces below the SD-AUDIO label: horizontal, then 45
-    // degrees, ending in a via. One path each, pixel-snapped, 1.0 px.
+    // degrees, ending in a via. One path each, pixel-snapped, kLineSub.
+    // The 45-degree end is derived from the snapped horizontal run.
     {
         namespace ui = sd::ui;
-        const float ty = ui::snapOdd(oy + 490.0f * sc);
+        const float subW = ui::strokeWidth(ui::kLineSub, sc);
+        const float ty = ui::snapForWidth(oy + 490.0f * sc, subW);
+        const float endY = ty - 6.0f * sc;
         ui::strokePolyline(g,
             { { ox + 14.0f * sc, ty }, { ox + 40.0f * sc, ty },
-              { ox + 46.0f * sc, oy + 484.0f * sc } },
-            pal.subDecor, 1.0f * sc);
-        ui::drawVia(g, ox + 46.0f * sc, oy + 484.0f * sc, 3.6f * sc, pal.subDecor);
+              { ox + 46.0f * sc, endY } },
+            pal.subDecor, subW);
+        ui::drawVia(g, ox + 46.0f * sc, endY, 3.6f * sc, pal.subDecor);
         ui::strokePolyline(g,
             { { ox + 100.0f * sc, ty }, { ox + 130.0f * sc, ty },
-              { ox + 136.0f * sc, oy + 484.0f * sc } },
-            pal.subDecor, 1.0f * sc);
-        ui::drawVia(g, ox + 136.0f * sc, oy + 484.0f * sc, 3.6f * sc, pal.subDecor);
+              { ox + 136.0f * sc, endY } },
+            pal.subDecor, subW);
+        ui::drawVia(g, ox + 136.0f * sc, endY, 3.6f * sc, pal.subDecor);
     }
 
     // Sidebar Text & Monitors
@@ -740,16 +751,17 @@ void SDEQEditor::paint(juce::Graphics& g)
     const float mx = L.meterX, my = gy, mw = L.meterW, mh = gh;
     {
         namespace ui = sd::ui;
-        const float bx0 = ui::snapOdd(gx - 2.0f * sc), bx1 = ui::snapOdd(gx + gw + 2.0f * sc);
-        const float by0 = ui::snapOdd(gy - 2.0f * sc), by1 = ui::snapOdd(gy + gh + 2.0f * sc);
+        const float subW = ui::strokeWidth(ui::kLineSub, sc);
+        const float bx0 = ui::snapForWidth(gx - 2.0f * sc, subW), bx1 = ui::snapForWidth(gx + gw + 2.0f * sc, subW);
+        const float by0 = ui::snapForWidth(gy - 2.0f * sc, subW), by1 = ui::snapForWidth(gy + gh + 2.0f * sc, subW);
         ui::strokePolyline(g, { { bx0, gy + 8.0f * sc }, { bx0, by0 }, { gx + 8.0f * sc, by0 } },
-                           pal.textMain, 1.0f * sc);
+                           pal.textMain, subW);
         ui::strokePolyline(g, { { gx + gw - 8.0f * sc, by0 }, { bx1, by0 }, { bx1, gy + 8.0f * sc } },
-                           pal.textMain, 1.0f * sc);
+                           pal.textMain, subW);
         ui::strokePolyline(g, { { bx0, gy + gh - 8.0f * sc }, { bx0, by1 }, { gx + 8.0f * sc, by1 } },
-                           pal.textMain, 1.0f * sc);
+                           pal.textMain, subW);
         ui::strokePolyline(g, { { gx + gw - 8.0f * sc, by1 }, { bx1, by1 }, { bx1, gy + gh - 8.0f * sc } },
-                           pal.textMain, 1.0f * sc);
+                           pal.textMain, subW);
     }
     // Top visualizer headings share one capsule badge shape; the
     // EQ RESPONSE width follows its text.
@@ -766,8 +778,8 @@ void SDEQEditor::paint(juce::Graphics& g)
     const float nL = std::clamp((dbL + 48.0f) / 48.0f, 0.0f, 1.0f);
     const float nR = std::clamp((dbR + 48.0f) / 48.0f, 0.0f, 1.0f);
     g.setColour(pal.borderLine);
-    g.drawRect(mx + 6 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, 1.0f * sc);
-    g.drawRect(mx + 24 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, 1.0f * sc);
+    g.drawRect(mx + 6 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
+    g.drawRect(mx + 24 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
     const float barH = mh - 42 * sc;
     const float pitch = barH / 14.0f;
     for (int s = 0; s < 14; ++s)
@@ -802,7 +814,7 @@ void SDEQEditor::paint(juce::Graphics& g)
 
     // 8ms Envelope Scope Box inside ENV / METER
     const float ex = mx + 44 * sc, ey = my + 38 * sc, ew = mw - 48 * sc, eh = mh - 88 * sc;
-    g.setColour(pal.borderLine); g.drawRect(ex, ey, ew, eh, 1.0f * sc);
+    g.setColour(pal.borderLine); g.drawRect(ex, ey, ew, eh, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
     g.setColour(pal.baseBg);     g.fillRect(ex + 1, ey + 1, ew - 2, eh - 2);
     std::array<float, SDEQProcessor::kEnvLen> envArr {};
     processor.copyEnvRing(envArr);
@@ -818,12 +830,11 @@ void SDEQEditor::paint(juce::Graphics& g)
         else         envPath.lineTo(curEx, curEy);
     }
     g.setColour(pal.mainAccent);
-    g.strokePath(envPath, juce::PathStrokeType(1.5f * sc, juce::PathStrokeType::mitered,
-                                             juce::PathStrokeType::butt));
+    g.strokePath(envPath, sd::ui::strokeType(sd::ui::kLineMid, sc));
     sd::ui::strokePolyline(g, { { mx, my + mh - 12.0f * sc }, { mx + 12.0f * sc, my + mh } },
-                           pal.subDecor, 1.0f * sc);
+                           pal.subDecor, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
     sd::ui::strokePolyline(g, { { mx, my + mh - 6.0f * sc }, { mx + 6.0f * sc, my + mh } },
-                           pal.subDecor, 1.0f * sc);
+                           pal.subDecor, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
 
     const float dM = processor.deltaMidDb.load(std::memory_order_relaxed);
     const float dS = processor.deltaSideDb.load(std::memory_order_relaxed);
@@ -831,16 +842,18 @@ void SDEQEditor::paint(juce::Graphics& g)
     drawMeterValue("dS ", signedDb(dS), my + mh - 31 * sc, pal.textMain);
 
     // PCB traces: 45/90 degree paths with a via at each end, pixel-snapped
-    // and quantized to 1.0 / 1.5 px.
+    // for their actual scaled width (kLineSub / kLineMid hierarchy).
     {
         namespace ui = sd::ui;
+        const float midW = ui::strokeWidth(ui::kLineMid, sc);
+        const float subW = ui::strokeWidth(ui::kLineSub, sc);
         // Col 1 -> Col 2 and Col 2 -> Col 3 bridges stay inside the 7 px
         // column gaps at the top knob row centre, clear of text and knobs.
-        const float bridgeY = ui::snapOdd(L.knobTopY);
+        const float bridgeY = ui::snapForWidth(L.knobTopY, midW);
         ui::strokePolyline(g, { { c1x + colW, bridgeY }, { c2x, bridgeY } },
-                           pal.subDecor, 1.5f * sc);
+                           pal.subDecor, midW);
         ui::strokePolyline(g, { { c2x + colW, bridgeY }, { c3x, bridgeY } },
-                           pal.subDecor, 1.5f * sc);
+                           pal.subDecor, midW);
         ui::drawVia(g, c1x + colW, bridgeY, 3.6f * sc, pal.mainAccent);
         ui::drawVia(g, c2x, bridgeY, 3.6f * sc, pal.mainAccent);
         ui::drawVia(g, c2x + colW, bridgeY, 3.6f * sc, pal.mainAccent);
@@ -850,13 +863,13 @@ void SDEQEditor::paint(juce::Graphics& g)
         // column divider gap.
         for (const float gapX : { c1x + colW + 3.5f * sc, c2x + colW + 3.5f * sc })
         {
-            const float bx = ui::snapOdd(gapX);
+            const float bx = ui::snapForWidth(gapX, subW);
             ui::strokePolyline(g, { { bx, oy + 282.0f * sc }, { bx, oy + 290.0f * sc } },
-                               pal.borderLine, 1.0f * sc);
+                               pal.borderLine, subW);
             ui::drawVia(g, bx, oy + 282.0f * sc, 3.0f * sc, pal.mainAccent);
             ui::drawVia(g, bx, oy + 290.0f * sc, 3.0f * sc, pal.mainAccent);
             ui::strokePolyline(g, { { bx, oy + 456.0f * sc }, { bx, oy + 472.0f * sc } },
-                               pal.borderLine, 1.0f * sc);
+                               pal.borderLine, subW);
             ui::drawVia(g, bx, oy + 456.0f * sc, 3.0f * sc, pal.mainAccent);
             ui::drawVia(g, bx, oy + 472.0f * sc, 3.0f * sc, pal.mainAccent);
         }
@@ -864,14 +877,14 @@ void SDEQEditor::paint(juce::Graphics& g)
         // DYN -> SC traces in Col 3 run through the gaps between the knobs.
         // The REL value label rect ends at x = 688.6 (scale 1) and the left
         // trace sits at x = 701.5, so the clearance is about 12.9 px.
-        const float trX1 = ui::snapOdd(c3x + colW * 0.335f);
-        const float trX2 = ui::snapOdd(c3x + colW * 0.665f);
+        const float trX1 = ui::snapForWidth(c3x + colW * 0.335f, midW);
+        const float trX2 = ui::snapForWidth(c3x + colW * 0.665f, midW);
         const float trY0 = oy + 432.0f * sc, trY1 = oy + 437.0f * sc, trY2 = oy + 442.0f * sc;
         ui::strokePolyline(g, { { trX1, trY0 }, { trX1, trY1 }, { trX1 + 5.0f * sc, trY2 } },
-                           pal.subDecor, 1.5f * sc);
+                           pal.subDecor, midW);
         ui::drawVia(g, trX1 + 5.0f * sc, trY2, 3.6f * sc, pal.mainAccent);
         ui::strokePolyline(g, { { trX2, trY0 }, { trX2, trY1 }, { trX2 - 5.0f * sc, trY2 } },
-                           pal.subDecor, 1.5f * sc);
+                           pal.subDecor, midW);
         ui::drawVia(g, trX2 - 5.0f * sc, trY2, 3.6f * sc, pal.mainAccent);
     }
 
@@ -879,9 +892,9 @@ void SDEQEditor::paint(juce::Graphics& g)
     g.setColour(pal.borderLine);
     g.fillRect(mainX + 14 * sc, L.dividerY, mainW - 28 * sc, 2 * sc);
     const float hdrY = L.colHeaderY, hdrH = L.colHeaderH;
-    g.setColour(pal.textMain);  drawChamferedRect(g, c1x, hdrY, colW, hdrH, 6.0f * sc);
-    g.setColour(pal.mainAccent); drawChamferedRect(g, c2x, hdrY, colW, hdrH, 6.0f * sc);
-    g.setColour(pal.textMain);  drawChamferedRect(g, c3x, hdrY, colW, hdrH, 6.0f * sc);
+    g.setColour(pal.textMain);  sd::ui::drawChamferedRect(g, { c1x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
+    g.setColour(pal.mainAccent); sd::ui::drawChamferedRect(g, { c2x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
+    g.setColour(pal.textMain);  sd::ui::drawChamferedRect(g, { c3x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
 
     g.setColour(pal.textInverted);
     g.setFont(lnf.displayFont(10.5f * sc));
