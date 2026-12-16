@@ -133,6 +133,20 @@ private:
     void showNumericEntry(sd::ui::RetroSlider& knob);
     void hideNumericEntry(bool commit);
 
+    // E2 (priority 18): static-layer image cache. paint() blits the
+    // cached sidebar / frames / headers / static labels and then draws
+    // only the dynamic layer (sidebar values, meter, ENV path, knob
+    // labels). The cache holds no parameter-dependent content; it is
+    // invalidated on resize and on render-scale (DPI) change.
+    void ensureStaticCache();
+    void buildStaticCache(float renderScale);
+    void drawStaticLayer(juce::Graphics& g);
+    void drawDynamicLayer(juce::Graphics& g);
+    juce::Image staticCache;
+    float cachedRenderScale = 0.0f;
+    int cachedCacheW = 0, cachedCacheH = 0;
+    bool staticCacheValid = false;
+
     SDEQProcessor& processor;
     sd::ui::RetroLookAndFeel lnf;
     sd::ui::EQGraphComponent eqGraph;

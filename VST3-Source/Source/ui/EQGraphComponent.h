@@ -56,7 +56,7 @@ public:
     {
         const float sc = lnfRef.getUiScale();
         const auto bounds = getLocalBounds().toFloat();
-        const auto inner = bounds.reduced(2.0f);
+        const auto inner = innerBounds();
 
         // Frame: edges snapped for the actual scaled width and stroked as
         // a path, so the centreline sits on a pixel centre or boundary
@@ -137,7 +137,7 @@ public:
         g.fillPath(eqFill);
 
         // 3. Post-EQ Silhouette + Cut (Cool Shadow) / Boost (Orange Cap)
-        juce::Path postFill, cutFill, boostFill, preLine, postLine;
+        juce::Path postFill, preLine, postLine;
         const float gBot = gy + gh;
         postFill.startNewSubPath(gx, gBot);
         for (int pt = 0; pt <= kPts; ++pt)
@@ -156,6 +156,12 @@ public:
 
         if (showPre)
         {
+            // E1 (priority 9): join every segment quad into one Path per
+            // colour and fill twice in total, instead of building and
+            // filling up to 220 local Paths. The overlap order is fixed
+            // (cut first, boost over it), which matches the former
+            // per-segment order inside a crossing segment.
+            juce::Path cutPath, boostPath;
             for (int pt = 0; pt < kPts; ++pt)
             {
                 const float x0 = gx + gw * (static_cast<float>(pt) / kPts);
@@ -168,19 +174,19 @@ public:
 
                 if (yPre0 < yPost0 - 0.3f || yPre1 < yPost1 - 0.3f)
                 {
-                    juce::Path c;
-                    c.startNewSubPath(x0, yHi0); c.lineTo(x1, yHi1); c.lineTo(x1, yPost1); c.lineTo(x0, yPost0); c.closeSubPath();
-                    g.setColour(juce::Colour(0xFFC6BEB7));
-                    g.fillPath(c);
+                    cutPath.startNewSubPath(x0, yHi0); cutPath.lineTo(x1, yHi1);
+                    cutPath.lineTo(x1, yPost1); cutPath.lineTo(x0, yPost0); cutPath.closeSubPath();
                 }
                 if (yPost0 < yPre0 - 0.3f || yPost1 < yPre1 - 0.3f)
                 {
-                    juce::Path b;
-                    b.startNewSubPath(x0, yHi0); b.lineTo(x1, yHi1); b.lineTo(x1, yPre1); b.lineTo(x0, yPre0); b.closeSubPath();
-                    g.setColour(juce::Colour(0xFFFFB74D));
-                    g.fillPath(b);
+                    boostPath.startNewSubPath(x0, yHi0); boostPath.lineTo(x1, yHi1);
+                    boostPath.lineTo(x1, yPre1); boostPath.lineTo(x0, yPre0); boostPath.closeSubPath();
                 }
             }
+            g.setColour(juce::Colour(0xFFC6BEB7));
+            g.fillPath(cutPath);
+            g.setColour(juce::Colour(0xFFFFB74D));
+            g.fillPath(boostPath);
         }
 
         // 4. Grid & Registration Marks
@@ -208,18 +214,29 @@ public:
             for (float f : { 100.0f, 1000.0f, 10000.0f })
             {
                 const float rx = snapForWidthScaled(freqToX(f, gx, gw), hairW, renderScale);
-                g.drawLine(rx - 3.0f, y0, rx + 3.0f, y0, hairW);
-                g.drawLine(rx, y0 - 3.0f, rx, y0 + 3.0f, hairW);
+                g.drawLine(rx - 3.0f * sc, y0, rx + 3.0f * sc, y0, hairW);
+                g.drawLine(rx, y0 - 3.0f * sc, rx, y0 + 3.0f * sc, hairW);
             }
         }
 
-        g.setFont(lnfRef.monoFont(11.0f * sc));
-        g.drawText("100", static_cast<int>(freqToX(100, gx, gw)) + 3, static_cast<int>(gBot - 14), 28, 12, juce::Justification::left);
-        g.drawText("1k",  static_cast<int>(freqToX(1000, gx, gw)) + 3, static_cast<int>(gBot - 14), 24, 12, juce::Justification::left);
-        g.drawText("10k", static_cast<int>(freqToX(10000, gx, gw)) + 3, static_cast<int>(gBot - 14), 28, 12, juce::Justification::left);
-        g.drawText("+12", static_cast<int>(gx + 4), static_cast<int>(dbToY(12, gy, gh) + 2), 28, 12, juce::Justification::left);
-        g.drawText("0",   static_cast<int>(gx + 4), static_cast<int>(ly0 + 2), 16, 12, juce::Justification::left);
-        g.drawText("-12", static_cast<int>(gx + 4), static_cast<int>(dbToY(-12, gy, gh) - 13), 28, 12, juce::Justification::left);
+        // E3 (priority 5) + D4 (priority 4): axis-label rectangles scale
+        // with sc and follow the measured text width / font height, with
+        // the 10.5f floor on the font. The former fixed 28x12 / 24x12
+        // rectangles curtailed the text once the scaled font outgrew
+        // them (width from about sc 1.21, height from about sc 1.27).
+        {
+            const juce::Font axisFont = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc));
+            g.setFont(axisFont);
+            const float ah = axisFont.getHeight() * 1.3f;
+            auto axisW = [&](const char* t) { return axisFont.getStringWidthFloat(t) + 4.0f * sc; };
+            const float freqY = gBot - ah - 1.0f * sc;
+            g.drawText("100", juce::Rectangle<float>(freqToX(100, gx, gw) + 3.0f * sc, freqY, axisW("100"), ah), juce::Justification::left);
+            g.drawText("1k",  juce::Rectangle<float>(freqToX(1000, gx, gw) + 3.0f * sc, freqY, axisW("1k"), ah), juce::Justification::left);
+            g.drawText("10k", juce::Rectangle<float>(freqToX(10000, gx, gw) + 3.0f * sc, freqY, axisW("10k"), ah), juce::Justification::left);
+            g.drawText("+12", juce::Rectangle<float>(gx + 4.0f * sc, dbToY(12, gy, gh) + 2.0f * sc, axisW("+12"), ah), juce::Justification::left);
+            g.drawText("0",   juce::Rectangle<float>(gx + 4.0f * sc, ly0 + 2.0f * sc, axisW("0"), ah), juce::Justification::left);
+            g.drawText("-12", juce::Rectangle<float>(gx + 4.0f * sc, dbToY(-12, gy, gh) - ah - 1.0f * sc, axisW("-12"), ah), juce::Justification::left);
+        }
 
         // 5. Spectrum Contours & EQ Curves
         if (showPre)
@@ -248,11 +265,26 @@ public:
         if (hasMS)
         {
             strokeArr(py2, bypassed ? palette.borderLine : palette.textMain, strokeWidth(kLineMid, sc));
-            g.setFont(lnfRef.monoFont(10.0f * sc));
-            g.setColour(palette.mainAccent); g.fillRect(gx + gw - 74.0f, gy + 5.0f, 8.0f, 3.0f);
-            g.setColour(palette.textMain);   g.drawText("M/L", static_cast<int>(gx + gw - 64.0f), static_cast<int>(gy + 1.0f), 22, 12, juce::Justification::left);
-            g.setColour(palette.textMain);   g.fillRect(gx + gw - 40.0f, gy + 5.0f, 8.0f, 3.0f);
-            g.drawText("S/R", static_cast<int>(gx + gw - 30.0f), static_cast<int>(gy + 1.0f), 22, 12, juce::Justification::left);
+            // E3/D4: legend geometry scales with sc; the font was 10.0f*sc
+            // with no floor and is now 10.5f-based with the floor. Text
+            // widths are measured so the labels never curtail.
+            const juce::Font legFont = lnfRef.monoFont(juce::jmax(10.5f, 10.5f * sc));
+            g.setFont(legFont);
+            const float lh = legFont.getHeight() * 1.3f;
+            const float tw = juce::jmax(legFont.getStringWidthFloat("M/L"),
+                                        legFont.getStringWidthFloat("S/R")) + 2.0f * sc;
+            const float swW = 8.0f * sc, swH = 3.0f * sc;
+            const float gapST = 2.0f * sc, gapG = 6.0f * sc;
+            const float totalW = 2.0f * (swW + gapST + tw) + gapG;
+            float lx = gx + gw - 8.0f * sc - totalW;
+            const float ly = gy + 1.0f * sc;
+            const float swY = ly + (lh - swH) * 0.5f;
+            g.setColour(palette.mainAccent); g.fillRect(lx, swY, swW, swH);
+            g.setColour(palette.textMain);
+            g.drawText("M/L", juce::Rectangle<float>(lx + swW + gapST, ly, tw, lh), juce::Justification::left);
+            lx += swW + gapST + tw + gapG;
+            g.setColour(palette.textMain);   g.fillRect(lx, swY, swW, swH);
+            g.drawText("S/R", juce::Rectangle<float>(lx + swW + gapST, ly, tw, lh), juce::Justification::left);
         }
         strokeArr(py1, bypassed ? palette.borderLine : palette.mainAccent, strokeWidth(kLineMain, sc));
 
@@ -263,7 +295,7 @@ public:
             const float nx = freqToX(bp.freqHz, gx, gw);
             const int ty = static_cast<int>(bp.type);
             // Node sits on the drawn curve, i.e. at the scaled gain.
-            const float ny = (ty >= 3) ? ly0 : std::clamp(dbToY(bp.gainDb * scaleMul, gy, gh), gy + 5.0f, gBot - 5.0f);
+            const float ny = (ty >= 3) ? ly0 : std::clamp(dbToY(bp.gainDb * scaleMul, gy, gh), gy + 5.0f * sc, gBot - 5.0f * sc);
             const bool isSel = (b == selectedBand);
 
             if (bp.active && ty <= 2)
@@ -271,20 +303,23 @@ public:
                 const float dl = processor.getBandLiveDynGainDb(b);
                 if (std::abs(dl) > 0.05f)
                 {
-                    const float nyDyn = std::clamp(dbToY(bp.gainDb * scaleMul + dl, gy, gh), gy + 2.0f, gBot - 2.0f);
+                    const float nyDyn = std::clamp(dbToY(bp.gainDb * scaleMul + dl, gy, gh), gy + 2.0f * sc, gBot - 2.0f * sc);
                     g.setColour(palette.textMain);
-                    g.fillRect(nx - 2.0f, std::min(ny, nyDyn), 4.0f, std::abs(nyDyn - ny));
+                    g.fillRect(nx - 2.0f * sc, std::min(ny, nyDyn), 4.0f * sc, std::abs(nyDyn - ny));
                 }
             }
 
-            const float rad = isSel ? 8.5f : 6.0f;
-            if (isSel) { g.setColour(palette.subDecor); drawHexagon(g, nx, ny, rad + 2.6f, false, strokeWidth(kLineMid, sc)); }
+            // E4 (priority 6): the node radius scales with sc (the inner
+            // hexagon offsets scale with it so the proportions hold).
+            // The multi-hexagon drawing itself is unchanged.
+            const float rad = (isSel ? 8.5f : 6.0f) * sc;
+            if (isSel) { g.setColour(palette.subDecor); drawHexagon(g, nx, ny, rad + 2.6f * sc, false, strokeWidth(kLineMid, sc)); }
             g.setColour(bp.active ? (isSel ? palette.textMain : palette.mainAccent) : palette.borderLine);
             drawHexagon(g, nx, ny, rad, true);
             g.setColour(palette.baseBg);
-            drawHexagon(g, nx, ny, rad - 2.0f, true);
+            drawHexagon(g, nx, ny, juce::jmax(0.6f, rad - 2.0f * sc), true);
             g.setColour(bp.active ? (isSel ? palette.mainAccent : palette.textMain) : palette.borderLine);
-            drawHexagon(g, nx, ny, rad - 3.6f, true);
+            drawHexagon(g, nx, ny, juce::jmax(0.6f, rad - 3.6f * sc), true);
 
             if (bp.stereo != sd::dsp::StereoMode::Stereo)
             {
@@ -292,8 +327,14 @@ public:
                                 : bp.stereo == sd::dsp::StereoMode::Side ? "S"
                                 : bp.stereo == sd::dsp::StereoMode::Left ? "L" : "R";
                 g.setColour(palette.textMain);
-                g.setFont(lnfRef.monoFont(11.0f * sc));
-                g.drawText(tag, static_cast<int>(nx + rad + 2), static_cast<int>(ny - 6), 14, 12, juce::Justification::left);
+                // E3/D4: measured, scaled tag rectangle with the font floor.
+                const juce::Font tagFont = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc));
+                g.setFont(tagFont);
+                const float tw = tagFont.getStringWidthFloat(tag) + 2.0f * sc;
+                const float th = tagFont.getHeight() * 1.3f;
+                const float tx = juce::jmin(nx + rad + 2.0f * sc, gx + gw - tw);
+                const float tyTag = juce::jlimit(gy, gBot - th, ny - th * 0.5f);
+                g.drawText(tag, juce::Rectangle<float>(tx, tyTag, tw, th), juce::Justification::left);
             }
         }
 
@@ -311,8 +352,15 @@ public:
                                    + " (" + notes[n] + juce::String(oct) + ") "
                                    + (hdb >= 0 ? "+" : "") + juce::String(hdb, 1) + " dB";
             g.setColour(palette.textMain);
-            g.setFont(lnfRef.monoFont(11.0f * sc));
-            g.drawText(txt, static_cast<int>(gx + 34), static_cast<int>(gy + 2), 180, 14, juce::Justification::left);
+            // E3 (priority 5) + D4: the hover rectangle scales with sc
+            // and follows the measured text width; the former fixed
+            // 180x14 rectangle curtailed the text at sc != 1.
+            const juce::Font hoverFont = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc));
+            g.setFont(hoverFont);
+            const float hw = juce::jmin(hoverFont.getStringWidthFloat(txt) + 4.0f * sc,
+                                        juce::jmax(0.0f, gw - 38.0f * sc));
+            const float hh = hoverFont.getHeight() * 1.3f;
+            g.drawText(txt, juce::Rectangle<float>(gx + 34.0f * sc, gy + 2.0f * sc, hw, hh), juce::Justification::left);
         }
     }
 
@@ -321,9 +369,9 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        const auto inner = getLocalBounds().toFloat().reduced(2.0f);
+        const auto inner = innerBounds();
         const float gx = inner.getX(), gy = inner.getY(), gw = inner.getWidth(), gh = inner.getHeight();
-        const int hit = findNearestBand(e.position, gx, gy, gw, gh, 14.0f);
+        const int hit = findNearestBand(e.position, gx, gy, gw, gh, hitRadius());
 
         if (e.mods.isPopupMenu() && hit >= 0)
         {
@@ -384,7 +432,7 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (dragBand < 0) return;
-        const auto inner = getLocalBounds().toFloat().reduced(2.0f);
+        const auto inner = innerBounds();
         const float gw = inner.getWidth(), gh = inner.getHeight();
         const float fine = e.mods.isShiftDown() ? (1.0f / 7.5f) : 1.0f;
         const float dx = e.position.x - dragStartPos.x;
@@ -414,8 +462,8 @@ public:
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
-        const auto inner = getLocalBounds().toFloat().reduced(2.0f);
-        const int hit = findNearestBand(e.position, inner.getX(), inner.getY(), inner.getWidth(), inner.getHeight(), 14.0f);
+        const auto inner = innerBounds();
+        const int hit = findNearestBand(e.position, inner.getX(), inner.getY(), inner.getWidth(), inner.getHeight(), hitRadius());
         if (hit >= 0) selectBand(hit);
         const float step = wheel.deltaY * (e.mods.isShiftDown() ? 0.03f : 0.12f);
         const float curQ = processor.getBandParamsSnapshot(selectedBand).q;
@@ -425,6 +473,17 @@ public:
     }
 
 private:
+    // Graph plot area: inset by 2 scaled pixels so paint() and the
+    // mouse handlers always agree on the geometry.
+    juce::Rectangle<float> innerBounds() const
+    {
+        return getLocalBounds().toFloat().reduced(2.0f * lnfRef.getUiScale());
+    }
+
+    // E4 (priority 6): the band hit-test radius scales with sc, in step
+    // with the node radius.
+    float hitRadius() const noexcept { return 14.0f * lnfRef.getUiScale(); }
+
     static float freqToX(float f, float gx, float gw) noexcept
     {
         return gx + gw * (std::log(std::clamp(f, 20.0f, 20000.0f) / 20.0f) / std::log(1000.0f));
@@ -465,7 +524,7 @@ private:
             const auto bp = processor.getBandParamsSnapshot(b);
             const float nx = freqToX(bp.freqHz, gx, gw);
             const float scaleMul = processor.apvts.getRawParameterValue("scale")->load() * 0.01f;
-            const float ny = (static_cast<int>(bp.type) >= 3) ? ly0 : std::clamp(dbToY(bp.gainDb * scaleMul, gy, gh), gy + 5.0f, gy + gh - 5.0f);
+            const float ny = (static_cast<int>(bp.type) >= 3) ? ly0 : std::clamp(dbToY(bp.gainDb * scaleMul, gy, gh), gy + 5.0f * lnfRef.getUiScale(), gy + gh - 5.0f * lnfRef.getUiScale());
             const float d = pos.getDistanceFrom({ nx, ny });
             if (d < bestD) { bestD = d; best = b; }
         }

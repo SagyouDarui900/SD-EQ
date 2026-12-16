@@ -31,7 +31,11 @@ Layout computeLayout(int width, int height)
     l.colW *= l.sc;
     l.c2x = l.c1x + l.colW + 7.0f * l.sc;
     l.c3x = l.c2x + l.colW + 7.0f * l.sc;
-    l.headerY = l.oy + 6.0f * l.sc; l.headerH *= l.sc;
+    l.headerY = l.oy + 6.0f * l.sc;
+    // D4 (priority 4): the header row height is floored so the 10.5f
+    // minimum font fits the badge / buttons / combo at small sizes
+    // (16*sc would be 11.9 px at the minimum size).
+    l.headerH = std::max(16.0f * l.sc, 14.0f);
     l.graphX = l.c1x; l.graphY = l.oy + 28.0f * l.sc; l.graphW *= l.sc; l.graphH *= l.sc;
     l.meterX = l.graphX + l.graphW + 14.0f * l.sc; l.meterW *= l.sc;
     l.dividerY = l.oy + 268.0f * l.sc;
@@ -49,6 +53,51 @@ juce::String signedDb(float v)
 {
     v = sd::ui::zeroRounded(v);
     return (v >= 0 ? "+" : "") + juce::String(v, 1) + " dB";
+}
+
+// D4 (priority 4): hand-drawn text fonts. The nominal size scales with
+// sc but never drops below 10.5f, so text stays readable at the
+// minimum window size (sc about 0.744, where 10.5f*sc would be 7.8f).
+juce::Font handMono(const sd::ui::RetroLookAndFeel& lnf, float base, float sc)
+{
+    return lnf.monoFont(juce::jmax(10.5f, base * sc));
+}
+
+juce::Font handDisp(const sd::ui::RetroLookAndFeel& lnf, float base, float sc)
+{
+    return lnf.displayFont(juce::jmax(10.5f, base * sc));
+}
+
+// Text rectangle whose height follows the font: at least the layout
+// height h, and at least 1.3x the font height, centred on the layout
+// rectangle's centre so floored fonts do not shift the text.
+juce::Rectangle<float> linkedTextRect(float x, float y, float w, float h, const juce::Font& f)
+{
+    const float hh = std::max(h, f.getHeight() * 1.3f);
+    return { x, y + (h - hh) * 0.5f, w, hh };
+}
+
+// Knob name/value label rectangles, shared by paint (dynamic layer)
+// and the timer's partial repaints. The width (knob width + 44*sc)
+// covers the widest label text at every size (worst case "20.00 kHz"
+// in Audiowide: 55.9*sc px above sc 0.913, 51.1 px at the floor,
+// against 88*sc / 65.5 px of rectangle width), so drawText never
+// curtails. Heights follow the floored fonts; centres stay at the
+// former layout positions (6.5*sc from the knob edge).
+struct KnobLabelRects
+{
+    juce::Rectangle<float> name, value;
+};
+
+KnobLabelRects knobLabelRects(const juce::Slider& k, float sc, const sd::ui::RetroLookAndFeel& lnf)
+{
+    const auto b = k.getBounds().toFloat();
+    const float w = b.getWidth() + 44.0f * sc;
+    const float cx = b.getCentreX();
+    const float nameH = std::max(13.0f * sc, handMono(lnf, 10.5f, sc).getHeight() * 1.3f);
+    const float valH = std::max(13.0f * sc, handDisp(lnf, 11.5f, sc).getHeight() * 1.3f);
+    return { { cx - w * 0.5f, b.getY() - 6.5f * sc - nameH * 0.5f, w, nameH },
+             { cx - w * 0.5f, b.getBottom() + 6.5f * sc - valH * 0.5f, w, valH } };
 }
 
 void initRotary(juce::Slider& s, juce::Component& parent)
@@ -204,6 +253,9 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
 
     initCapBtn(soloBtn, *this, false, true);
     initCapBtn(zeroBtn, *this, true, false);
+    // D6 (priority 24): ZERO is a one-shot action, drawn with the
+    // momentary shape (white face, mainAccent frame, corner triangle).
+    zeroBtn.getProperties().set("sdMomentary", true);
     zeroBtn.onClick = [this]()
     {
         const auto id = "b" + juce::String(selectedBand + 1) + "_gain";
@@ -225,6 +277,8 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     initCapBtn(autoBtn, *this, true, true);
     initCapBtn(bypassBtn, *this, false, true);
     initCapBtn(resetBtn, *this, true, false);
+    // D6 (priority 24): RESET is a one-shot action (momentary shape).
+    resetBtn.getProperties().set("sdMomentary", true);
     resetBtn.onClick = [this]()
     {
         processor.resetBand(selectedBand);
@@ -319,8 +373,14 @@ void SDEQEditor::showNumericEntry(sd::ui::RetroSlider& knob)
     const int decimals = std::abs(v) >= 100.0 ? 0 : std::abs(v) >= 10.0 ? 1 : 2;
     numericEditor.setText(juce::String(v, decimals), juce::dontSendNotification);
     const auto kb = knob.getBounds();
-    const int w = std::max(64, kb.getWidth() + 16);
-    numericEditor.setBounds(kb.getCentreX() - w / 2, kb.getBottom() - 4, w, 18);
+    // E3 (priority 5): the editor size scales with sc (the height was
+    // a fixed 18 px); floors keep it usable at the minimum size, and
+    // the font follows D4's 10.5f floor.
+    const float sc = lnf.getUiScale();
+    const int w = juce::roundToInt(std::max(56.0f, static_cast<float>(kb.getWidth()) + 16.0f * sc));
+    const int h = juce::roundToInt(std::max(18.0f * sc, 16.0f));
+    numericEditor.setFont(handMono(lnf, 13.0f, sc));
+    numericEditor.setBounds(kb.getCentreX() - w / 2, kb.getBottom() - juce::roundToInt(4.0f * sc), w, h);
     numericEditor.setVisible(true);
     numericEditor.toFront(false);
     numericEditor.grabKeyboardFocus();
@@ -412,6 +472,11 @@ void SDEQEditor::updateControlStates()
     const bool scFltOn = bp.scFilter != sd::dsp::SidechainFilter::Full;
     setTextIfChanged(scBtn, bp.extSidechain ? (scFltOn ? "SC: EXT*" : "SC: EXT")
                                             : (scFltOn ? "SC: INT*" : "SC: INT"));
+
+    // E2: keep the preset combo in sync when the host changes the
+    // program (a repaint alone never updated the combo selection).
+    if (presetBox.getSelectedId() != processor.getCurrentProgram() + 1)
+        presetBox.setSelectedId(processor.getCurrentProgram() + 1, juce::dontSendNotification);
 
     const bool isB = processor.isSlotBActive();
     setTextIfChanged(abBtn, isB ? "B" : "A");
@@ -549,6 +614,40 @@ void SDEQEditor::mouseUp(const juce::MouseEvent& e)
 
 void SDEQEditor::paint(juce::Graphics& g)
 {
+    // E2 (priority 18): blit the cached static layer, then draw only
+    // the dynamic layer. The graphics clip region (the dirty area from
+    // a partial repaint) limits both steps to what actually changed.
+    ensureStaticCache();
+    if (staticCache.isValid())
+        g.drawImage(staticCache, getLocalBounds().toFloat(),
+                    juce::RectanglePlacement::fillDestination);
+    drawDynamicLayer(g);
+}
+
+void SDEQEditor::ensureStaticCache()
+{
+    const float rs = juce::Component::getApproximateScaleFactorForComponent(this);
+    if (!staticCacheValid || cachedCacheW != getWidth() || cachedCacheH != getHeight()
+        || std::abs(rs - cachedRenderScale) > 0.001f)
+        buildStaticCache(rs);
+}
+
+void SDEQEditor::buildStaticCache(float renderScale)
+{
+    const int w = juce::jmax(1, juce::roundToInt(static_cast<float>(getWidth()) * renderScale));
+    const int h = juce::jmax(1, juce::roundToInt(static_cast<float>(getHeight()) * renderScale));
+    staticCache = juce::Image(juce::Image::ARGB, w, h, true);
+    juce::Graphics ig(staticCache);
+    ig.addTransform(juce::AffineTransform::scale(renderScale));
+    drawStaticLayer(ig);
+    cachedRenderScale = renderScale;
+    cachedCacheW = getWidth();
+    cachedCacheH = getHeight();
+    staticCacheValid = true;
+}
+
+void SDEQEditor::drawStaticLayer(juce::Graphics& g)
+{
     const auto& pal = lnf.palette();
     const Layout L = computeLayout(getWidth(), getHeight());
     const float sc = L.sc;
@@ -591,13 +690,11 @@ void SDEQEditor::paint(juce::Graphics& g)
         {
             const float cx = baseX + stepX * static_cast<float>(i);
             const float cy = baseY + stepY * static_cast<float>(i);
-            const bool darkCell = (i == 0 || i == 2 || i == 4); // ends + centre
-            if (darkCell)
-                ui::drawHoneycombCell(g, cx, cy, hexR, pal.headerBandBg, pal.textInverted,
-                                      midW);
-            else
-                ui::drawHoneycombCell(g, cx, cy, hexR, pal.textInverted, pal.headerBandBg,
-                                      midW, true, pal.mainAccent, 3.0f * sc, subW);
+            // D3 (priority 20): standard cells only -- the former dark
+            // cells (i = 0, 2, 4) become accent cells (subDecor fill);
+            // no headerBandBg fill remains.
+            ui::drawHoneycombCellStandard(g, cx, cy, hexR, i == 0 || i == 2 || i == 4,
+                                          midW, 3.0f * sc, subW);
         }
 
         // Double parallel frame over the top and right of the rosette.
@@ -699,52 +796,33 @@ void SDEQEditor::paint(juce::Graphics& g)
         ui::drawVia(g, ox + 136.0f * sc, endY, 3.6f * sc, pal.subDecor);
     }
 
-    // Sidebar Text & Monitors
-    const auto bp = processor.getBandParamsSnapshot(selectedBand);
-    g.setColour(pal.textInverted);
-    g.setFont(lnf.displayFont(22.0f * sc));
-    g.drawText("SD-EQ", juce::Rectangle<float>(ox + 14 * sc, oy + 10 * sc, 136 * sc, 24 * sc), juce::Justification::left);
-    g.setFont(lnf.displayFont(10.5f * sc));
-    g.drawText("PARAMETRIC + DYN", juce::Rectangle<float>(ox + 14 * sc, oy + 35 * sc, 136 * sc, 14 * sc), juce::Justification::left);
+    // Sidebar static text. D1 (priority 19): text on the sidebarBg
+    // orange is textMain, not white. D4 (priority 4): every hand-drawn
+    // font carries the 10.5f floor (handMono/handDisp) and its
+    // rectangle height follows the font (linkedTextRect); Audiowide
+    // headings at 10.5f and below use monoFont.
+    g.setColour(pal.textMain);
+    {
+        const juce::Font titleFont = handDisp(lnf, 22.0f, sc);
+        g.setFont(titleFont);
+        g.drawText("SD-EQ", linkedTextRect(ox + 14 * sc, oy + 10 * sc, 136 * sc, 24 * sc, titleFont), juce::Justification::left);
+        const juce::Font subFont = handMono(lnf, 10.5f, sc);
+        g.setFont(subFont);
+        g.drawText("PARAMETRIC + DYN", linkedTextRect(ox + 14 * sc, oy + 35 * sc, 136 * sc, 14 * sc, subFont), juce::Justification::left);
+    }
 
+    // Band-count strip background (its text is dynamic).
     g.setColour(pal.textMain);
     g.fillRect(ox + 14 * sc, oy + 52 * sc, 136 * sc, 14 * sc);
-    g.setColour(pal.textInverted);
-    g.setFont(lnf.monoFont(10.5f * sc));
-    g.drawText(juce::String(processor.getNumBands()) + "-BAND // DECRAMPED", juce::Rectangle<float>(ox + 18 * sc, oy + 52 * sc, 128 * sc, 14 * sc), juce::Justification::left);
 
-    g.setFont(lnf.monoFont(10.5f * sc));
-    g.drawText("BAND " + juce::String(selectedBand + 1) + " FREQ", juce::Rectangle<float>(ox + 14 * sc, oy + 78 * sc, 136 * sc, 14 * sc), juce::Justification::left);
-    g.setFont(lnf.displayFont(18.0f * sc));
-    const juce::String fTxt = bp.freqHz >= 1000.0f ? juce::String(bp.freqHz * 0.001f, 2) + " kHz" : juce::String(std::round(bp.freqHz), 0) + " Hz";
-    g.drawText(fTxt, juce::Rectangle<float>(ox + 14 * sc, oy + 92 * sc, 136 * sc, 22 * sc), juce::Justification::left);
-
-    g.setFont(lnf.monoFont(10.5f * sc));
-    g.drawText("BAND GAIN", juce::Rectangle<float>(ox + 14 * sc, oy + 122 * sc, 136 * sc, 14 * sc), juce::Justification::left);
-    g.setFont(lnf.displayFont(18.0f * sc));
-    g.drawText(signedDb(bp.gainDb), juce::Rectangle<float>(ox + 14 * sc, oy + 136 * sc, 136 * sc, 22 * sc), juce::Justification::left);
-
-    const float dl = processor.getBandLiveDynGainDb(selectedBand);
-    g.setFont(lnf.monoFont(10.5f * sc));
-    g.drawText("DYN LIVE GR", juce::Rectangle<float>(ox + 14 * sc, oy + 166 * sc, 136 * sc, 14 * sc), juce::Justification::left);
-    g.setFont(lnf.displayFont(18.0f * sc));
-    g.drawText(signedDb(dl), juce::Rectangle<float>(ox + 14 * sc, oy + 180 * sc, 136 * sc, 22 * sc), juce::Justification::left);
-
-    const bool bypOn = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
-    const bool soloOn = processor.apvts.getRawParameterValue("band_solo")->load() > 0.5f;
-    g.setColour(bp.active && !bypOn ? pal.textMain : pal.subDecor);
-    g.fillRoundedRectangle(ox + 14 * sc, oy + 214 * sc, 136 * sc, 20 * sc, 10 * sc);
-    g.setColour(bp.active && !bypOn ? pal.textInverted : pal.textMain);
-    g.setFont(lnf.displayFont(10.5f * sc));
-    const juce::String stPill = bypOn ? "GLOBAL BYPASS"
-                              : soloOn ? ("B" + juce::String(selectedBand + 1) + " // SOLO")
-                              : bp.active ? ("B" + juce::String(selectedBand + 1) + " // ACTIVE")
-                              : ("B" + juce::String(selectedBand + 1) + " // MUTED");
-    g.drawText(stPill, juce::Rectangle<float>(ox + 14 * sc, oy + 214 * sc, 136 * sc, 20 * sc), juce::Justification::centred);
-
-    g.setColour(pal.subDecor);
-    g.setFont(lnf.monoFont(10.5f * sc));
-    g.drawText("SD-AUDIO", juce::Rectangle<float>(ox + 14 * sc, oy + 448 * sc, 136 * sc, 14 * sc), juce::Justification::left);
+    g.setColour(pal.textMain);
+    {
+        const juce::Font labFont = handMono(lnf, 10.5f, sc);
+        g.setFont(labFont);
+        g.drawText("BAND GAIN", linkedTextRect(ox + 14 * sc, oy + 122 * sc, 136 * sc, 14 * sc, labFont), juce::Justification::left);
+        g.drawText("DYN LIVE GR", linkedTextRect(ox + 14 * sc, oy + 166 * sc, 136 * sc, 14 * sc, labFont), juce::Justification::left);
+        g.drawText("SD-AUDIO", linkedTextRect(ox + 14 * sc, oy + 448 * sc, 136 * sc, 14 * sc, labFont), juce::Justification::left);
+    }
 
     // Top Headers + Graph Corner Target Brackets
     const float gx = L.graphX, gy = L.graphY, gw = L.graphW, gh = L.graphH;
@@ -764,82 +842,81 @@ void SDEQEditor::paint(juce::Graphics& g)
                            pal.textMain, subW);
     }
     // Top visualizer headings share one capsule badge shape; the
-    // EQ RESPONSE width follows its text.
-    const juce::Font hdrFont = lnf.displayFont(10.0f * sc);
+    // EQ RESPONSE width follows its text. D4: the badge font was
+    // displayFont(10.0f*sc) and is now monoFont with the 10.5f floor;
+    // the badge height (L.headerH) is floored in computeLayout() so
+    // the floored font fits.
+    const juce::Font hdrFont = handMono(lnf, 10.5f, sc);
     const float eqHdrW = hdrFont.getStringWidthFloat("EQ RESPONSE") + 20.0f * sc;
     sd::ui::drawCapsuleBadge(g, { gx, L.headerY, eqHdrW, L.headerH },
                              pal.headerBandBg, pal.textInverted, "EQ RESPONSE", hdrFont, 10.0f * sc);
     sd::ui::drawCapsuleBadge(g, { mx, L.headerY, mw, L.headerH },
                              pal.headerBandBg, pal.textInverted, "ENV / METER", hdrFont, 10.0f * sc);
 
-    // 14-Segment Output Meter
-    const float dbL = meterPeakL > 1e-6f ? 20.0f * std::log10(meterPeakL) : -60.0f;
-    const float dbR = meterPeakR > 1e-6f ? 20.0f * std::log10(meterPeakR) : -60.0f;
-    const float nL = std::clamp((dbL + 48.0f) / 48.0f, 0.0f, 1.0f);
-    const float nR = std::clamp((dbR + 48.0f) / 48.0f, 0.0f, 1.0f);
+    // Meter bar frames (the bars themselves are dynamic).
     g.setColour(pal.borderLine);
     g.drawRect(mx + 6 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
     g.drawRect(mx + 24 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
-    const float barH = mh - 42 * sc;
-    const float pitch = barH / 14.0f;
-    for (int s = 0; s < 14; ++s)
-    {
-        const float sn = (s + 0.5f) / 14.0f;
-        const float sy = my + 11 * sc + barH - (s + 1) * pitch + 0.9f * sc;
-        g.setColour(nL >= sn ? (s >= 12 ? pal.textMain : pal.mainAccent) : pal.borderLine);
-        g.fillRect(mx + 9 * sc, sy, 8 * sc, std::max(1.5f, pitch - 1.8f * sc));
-        g.setColour(nR >= sn ? (s >= 12 ? pal.textMain : pal.mainAccent) : pal.borderLine);
-        g.fillRect(mx + 27 * sc, sy, 8 * sc, std::max(1.5f, pitch - 1.8f * sc));
-    }
 
     g.setColour(pal.textMain);
-    g.setFont(lnf.monoFont(10.5f * sc));
-    g.drawText("L", static_cast<int>(mx + 6 * sc), static_cast<int>(my + mh - 24 * sc), static_cast<int>(14 * sc), static_cast<int>(12 * sc), juce::Justification::centred);
-    g.drawText("R", static_cast<int>(mx + 24 * sc), static_cast<int>(my + mh - 24 * sc), static_cast<int>(14 * sc), static_cast<int>(12 * sc), juce::Justification::centred);
-    // Meter readouts: label in mono, value in display.
-    auto drawMeterValue = [&](const juce::String& label, const juce::String& value, float y, const juce::Colour& valColour)
     {
-        const juce::Font labelFont = lnf.monoFont(10.5f * sc);
-        const float lw = labelFont.getStringWidthFloat(label);
-        g.setColour(pal.textMain);
-        g.setFont(labelFont);
-        g.drawText(label, juce::Rectangle<float>(mx + 44 * sc, y, lw + 2 * sc, 14 * sc), juce::Justification::left);
-        g.setColour(valColour);
-        g.setFont(lnf.displayFont(10.5f * sc));
-        g.drawText(value, juce::Rectangle<float>(mx + 44 * sc + lw, y, 72 * sc - lw, 14 * sc), juce::Justification::left);
-    };
-    drawMeterValue("Q ", juce::String(bp.q, 2), my + 8 * sc, pal.textMain);
-    static const char* stFull[5] = { "STEREO", "MID", "SIDE", "LEFT", "RIGHT" };
-    g.drawText(stFull[std::clamp(static_cast<int>(bp.stereo), 0, 4)], static_cast<int>(mx + 44 * sc), static_cast<int>(my + 22 * sc), static_cast<int>(72 * sc), static_cast<int>(14 * sc), juce::Justification::left);
-
-    // 8ms Envelope Scope Box inside ENV / METER
-    const float ex = mx + 44 * sc, ey = my + 38 * sc, ew = mw - 48 * sc, eh = mh - 88 * sc;
-    g.setColour(pal.borderLine); g.drawRect(ex, ey, ew, eh, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
-    g.setColour(pal.baseBg);     g.fillRect(ex + 1, ey + 1, ew - 2, eh - 2);
-    std::array<float, SDEQProcessor::kEnvLen> envArr {};
-    processor.copyEnvRing(envArr);
-    juce::Path envPath;
-    for (int ei = 0; ei < SDEQProcessor::kEnvLen; ++ei)
-    {
-        const float ev = envArr[static_cast<size_t>(ei)];
-        const float edb = ev > 1e-6f ? 20.0f * std::log10(ev) : -60.0f;
-        const float enorm = std::clamp((edb + 48.0f) / 48.0f, 0.0f, 1.0f);
-        const float curEx = ex + 2.0f + (ew - 4.0f) * (static_cast<float>(ei) / (SDEQProcessor::kEnvLen - 1));
-        const float curEy = ey + eh - 2.0f - (eh - 4.0f) * enorm;
-        if (ei == 0) envPath.startNewSubPath(curEx, curEy);
-        else         envPath.lineTo(curEx, curEy);
+        const juce::Font lrFont = handMono(lnf, 10.5f, sc);
+        g.setFont(lrFont);
+        g.drawText("L", linkedTextRect(mx + 6 * sc, my + mh - 24 * sc, 14 * sc, 12 * sc, lrFont), juce::Justification::centred);
+        g.drawText("R", linkedTextRect(mx + 24 * sc, my + mh - 24 * sc, 14 * sc, 12 * sc, lrFont), juce::Justification::centred);
     }
-    g.setColour(pal.mainAccent);
-    g.strokePath(envPath, sd::ui::strokeType(sd::ui::kLineMid, sc));
+    // Static meter readout labels (values are dynamic).
+    {
+        const juce::Font labFont = handMono(lnf, 10.5f, sc);
+        g.setFont(labFont);
+        g.setColour(pal.textMain);
+        auto drawLabel = [&](const juce::String& label, float y)
+        {
+            const float lw = labFont.getStringWidthFloat(label);
+            g.drawText(label, linkedTextRect(mx + 44 * sc, y, lw + 2 * sc, 14 * sc, labFont), juce::Justification::left);
+        };
+        drawLabel("Q ", my + 8 * sc);
+        drawLabel("dM ", my + mh - 44 * sc);
+        drawLabel("dS ", my + mh - 31 * sc);
+    }
+
+    // ENV scope frame, background and scale guides (the envelope path
+    // is dynamic). E6 (priority 23): 0/-12/-24 dB guide lines with
+    // small labels, using the same dB mapping as the path.
+    {
+        const float ex = mx + 44 * sc, ey = my + 38 * sc, ew = mw - 48 * sc, eh = mh - 88 * sc;
+        const float frameW = sd::ui::strokeWidth(sd::ui::kLineSub, sc);
+        g.setColour(pal.baseBg);
+        g.fillRect(ex, ey, ew, eh);
+        const float renderScale = juce::Component::getApproximateScaleFactorForComponent(this);
+        const float hairW = 1.0f / renderScale;
+        const juce::Font envFont = handMono(lnf, 10.5f, sc);
+        const float eth = envFont.getHeight() * 1.3f;
+        auto envY = [&](float db) { return ey + eh - 2.0f * sc - (eh - 4.0f * sc) * ((db + 48.0f) / 48.0f); };
+        g.setColour(pal.borderLine);
+        for (float db : { 0.0f, -12.0f, -24.0f })
+        {
+            const float y = sd::ui::snapForWidthScaled(envY(db), hairW, renderScale);
+            g.drawLine(ex + 2.0f * sc, y, ex + ew - 2.0f * sc, y, hairW);
+        }
+        g.setFont(envFont);
+        g.setColour(pal.textMain);
+        auto envLabel = [&](const char* text, float db, bool belowLine)
+        {
+            const float w = envFont.getStringWidthFloat(text) + 2.0f * sc;
+            const float y = belowLine ? envY(db) + 1.0f * sc : envY(db) - eth * 0.5f;
+            g.drawText(text, juce::Rectangle<float>(ex + 3.0f * sc, y, w, eth), juce::Justification::left);
+        };
+        envLabel("0 dB", 0.0f, true);
+        envLabel("-12", -12.0f, false);
+        envLabel("-24", -24.0f, false);
+        g.setColour(pal.borderLine);
+        g.drawRect(ex, ey, ew, eh, frameW);
+    }
     sd::ui::strokePolyline(g, { { mx, my + mh - 12.0f * sc }, { mx + 12.0f * sc, my + mh } },
                            pal.subDecor, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
     sd::ui::strokePolyline(g, { { mx, my + mh - 6.0f * sc }, { mx + 6.0f * sc, my + mh } },
                            pal.subDecor, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
-
-    const float dM = processor.deltaMidDb.load(std::memory_order_relaxed);
-    const float dS = processor.deltaSideDb.load(std::memory_order_relaxed);
-    drawMeterValue("dM ", signedDb(dM), my + mh - 44 * sc, pal.mainAccent);
-    drawMeterValue("dS ", signedDb(dS), my + mh - 31 * sc, pal.textMain);
 
     // PCB traces: 45/90 degree paths with a via at each end, pixel-snapped
     // for their actual scaled width (kLineSub / kLineMid hierarchy).
@@ -888,29 +965,155 @@ void SDEQEditor::paint(juce::Graphics& g)
         ui::drawVia(g, trX2 - 5.0f * sc, trY2, 3.6f * sc, pal.mainAccent);
     }
 
-    // Divider & 3 Column Headers
+    // Divider & 3 Column Headers. D2 (priority 21): all three bands
+    // use headerBandBg (the 2nd column was mainAccent). D4: the
+    // 10.5f Audiowide headings use monoFont with the floor.
     g.setColour(pal.borderLine);
     g.fillRect(mainX + 14 * sc, L.dividerY, mainW - 28 * sc, 2 * sc);
     const float hdrY = L.colHeaderY, hdrH = L.colHeaderH;
-    g.setColour(pal.textMain);  sd::ui::drawChamferedRect(g, { c1x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
-    g.setColour(pal.mainAccent); sd::ui::drawChamferedRect(g, { c2x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
-    g.setColour(pal.textMain);  sd::ui::drawChamferedRect(g, { c3x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
+    g.setColour(pal.headerBandBg); sd::ui::drawChamferedRect(g, { c1x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
+    g.setColour(pal.headerBandBg); sd::ui::drawChamferedRect(g, { c2x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
+    g.setColour(pal.headerBandBg); sd::ui::drawChamferedRect(g, { c3x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
 
     g.setColour(pal.textInverted);
-    g.setFont(lnf.displayFont(10.5f * sc));
-    g.drawText("1. BAND SELECT",  juce::Rectangle<float>(c1x + 8 * sc, hdrY, colW - 8 * sc, hdrH), juce::Justification::left);
-    g.drawText("2. BAND SHAPE",   juce::Rectangle<float>(c2x + 8 * sc, hdrY, colW - 8 * sc, hdrH), juce::Justification::left);
-    g.drawText("3. DYN / OUTPUT", juce::Rectangle<float>(c3x + 8 * sc, hdrY, colW - 8 * sc, hdrH), juce::Justification::left);
+    {
+        const juce::Font secFont = handMono(lnf, 10.5f, sc);
+        g.setFont(secFont);
+        g.drawText("1. BAND SELECT",  linkedTextRect(c1x + 8 * sc, hdrY, colW - 8 * sc, hdrH, secFont), juce::Justification::left);
+        g.drawText("2. BAND SHAPE",   linkedTextRect(c2x + 8 * sc, hdrY, colW - 8 * sc, hdrH, secFont), juce::Justification::left);
+        g.drawText("3. DYN / OUTPUT", linkedTextRect(c3x + 8 * sc, hdrY, colW - 8 * sc, hdrH, secFont), juce::Justification::left);
+    }
+}
 
-    // Knob Labels & Values: name in mono, value in display.
+void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
+{
+    const auto& pal = lnf.palette();
+    const Layout L = computeLayout(getWidth(), getHeight());
+    const float sc = L.sc;
+    const float ox = L.ox, oy = L.oy;
+    const auto bp = processor.getBandParamsSnapshot(selectedBand);
+
+    // Sidebar dynamic text. D1: textMain on the sidebarBg orange; the
+    // band-count strip keeps white text on its textMain strip.
+    {
+        const juce::Font stripFont = handMono(lnf, 10.5f, sc);
+        g.setColour(pal.textInverted);
+        g.setFont(stripFont);
+        // Fitted text: at small scales the 10.5f floor makes the full
+        // string wider than the strip, so it squeezes horizontally
+        // (down to 0.7) instead of curtailing.
+        const auto stripRect = linkedTextRect(ox + 18 * sc, oy + 52 * sc, 128 * sc, 14 * sc, stripFont);
+        g.drawFittedText(juce::String(processor.getNumBands()) + "-BAND // DECRAMPED",
+                         stripRect.toNearestInt(), juce::Justification::left, 1, 0.7f);
+    }
+
+    const juce::String fTxt = bp.freqHz >= 1000.0f ? juce::String(bp.freqHz * 0.001f, 2) + " kHz" : juce::String(std::round(bp.freqHz), 0) + " Hz";
+    g.setColour(pal.textMain);
+    {
+        const juce::Font labFont = handMono(lnf, 10.5f, sc);
+        g.setFont(labFont);
+        g.drawText("BAND " + juce::String(selectedBand + 1) + " FREQ", linkedTextRect(ox + 14 * sc, oy + 78 * sc, 136 * sc, 14 * sc, labFont), juce::Justification::left);
+    }
+    {
+        const juce::Font valFont = handDisp(lnf, 18.0f, sc);
+        g.setFont(valFont);
+        g.drawText(fTxt, linkedTextRect(ox + 14 * sc, oy + 92 * sc, 136 * sc, 22 * sc, valFont), juce::Justification::left);
+        g.drawText(signedDb(bp.gainDb), linkedTextRect(ox + 14 * sc, oy + 136 * sc, 136 * sc, 22 * sc, valFont), juce::Justification::left);
+        const float dl = processor.getBandLiveDynGainDb(selectedBand);
+        g.drawText(signedDb(dl), linkedTextRect(ox + 14 * sc, oy + 180 * sc, 136 * sc, 22 * sc, valFont), juce::Justification::left);
+    }
+
+    const bool bypOn = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
+    const bool soloOn = processor.apvts.getRawParameterValue("band_solo")->load() > 0.5f;
+    g.setColour(bp.active && !bypOn ? pal.textMain : pal.subDecor);
+    g.fillRoundedRectangle(ox + 14 * sc, oy + 214 * sc, 136 * sc, 20 * sc, 10 * sc);
+    g.setColour(bp.active && !bypOn ? pal.textInverted : pal.textMain);
+    {
+        // D4: the pill text was displayFont(10.5f*sc); now monoFont.
+        const juce::Font pillFont = handMono(lnf, 10.5f, sc);
+        g.setFont(pillFont);
+        const juce::String stPill = bypOn ? "GLOBAL BYPASS"
+                                  : soloOn ? ("B" + juce::String(selectedBand + 1) + " // SOLO")
+                                  : bp.active ? ("B" + juce::String(selectedBand + 1) + " // ACTIVE")
+                                  : ("B" + juce::String(selectedBand + 1) + " // MUTED");
+        g.drawText(stPill, linkedTextRect(ox + 14 * sc, oy + 214 * sc, 136 * sc, 20 * sc, pillFont), juce::Justification::centred);
+    }
+
+    // 14-Segment Output Meter bars.
+    const float mx = L.meterX, my = L.graphY, mw = L.meterW, mh = L.graphH;
+    const float dbL = meterPeakL > 1e-6f ? 20.0f * std::log10(meterPeakL) : -60.0f;
+    const float dbR = meterPeakR > 1e-6f ? 20.0f * std::log10(meterPeakR) : -60.0f;
+    const float nL = std::clamp((dbL + 48.0f) / 48.0f, 0.0f, 1.0f);
+    const float nR = std::clamp((dbR + 48.0f) / 48.0f, 0.0f, 1.0f);
+    const float barH = mh - 42 * sc;
+    const float pitch = barH / 14.0f;
+    for (int s = 0; s < 14; ++s)
+    {
+        const float sn = (s + 0.5f) / 14.0f;
+        const float sy = my + 11 * sc + barH - (s + 1) * pitch + 0.9f * sc;
+        g.setColour(nL >= sn ? (s >= 12 ? pal.textMain : pal.mainAccent) : pal.borderLine);
+        g.fillRect(mx + 9 * sc, sy, 8 * sc, std::max(1.5f, pitch - 1.8f * sc));
+        g.setColour(nR >= sn ? (s >= 12 ? pal.textMain : pal.mainAccent) : pal.borderLine);
+        g.fillRect(mx + 27 * sc, sy, 8 * sc, std::max(1.5f, pitch - 1.8f * sc));
+    }
+
+    // Meter readout values. D4: the values were displayFont(10.5f*sc)
+    // and now use monoFont with the floor; fitted text keeps them
+    // inside the meter column at small scales.
+    {
+        const juce::Font valFont = handMono(lnf, 10.5f, sc);
+        g.setFont(valFont);
+        auto drawValue = [&](const juce::String& label, const juce::String& value, float y, const juce::Colour& valColour)
+        {
+            const float lw = valFont.getStringWidthFloat(label);
+            const auto rect = linkedTextRect(mx + 44 * sc + lw, y, 72 * sc - lw, 14 * sc, valFont);
+            g.setColour(valColour);
+            g.drawFittedText(value, rect.toNearestInt(), juce::Justification::left, 1, 0.75f);
+        };
+        drawValue("Q ", juce::String(bp.q, 2), my + 8 * sc, pal.textMain);
+        static const char* stFull[5] = { "STEREO", "MID", "SIDE", "LEFT", "RIGHT" };
+        g.setColour(pal.textMain);
+        g.drawText(stFull[std::clamp(static_cast<int>(bp.stereo), 0, 4)],
+                   linkedTextRect(mx + 44 * sc, my + 22 * sc, 72 * sc, 14 * sc, valFont), juce::Justification::left);
+        const float dM = processor.deltaMidDb.load(std::memory_order_relaxed);
+        const float dS = processor.deltaSideDb.load(std::memory_order_relaxed);
+        drawValue("dM ", signedDb(dM), my + mh - 44 * sc, pal.mainAccent);
+        drawValue("dS ", signedDb(dS), my + mh - 31 * sc, pal.textMain);
+    }
+
+    // 8ms Envelope Scope path (frame and guides are in the static layer).
+    {
+        const float ex = mx + 44 * sc, ey = my + 38 * sc, ew = mw - 48 * sc, eh = mh - 88 * sc;
+        std::array<float, SDEQProcessor::kEnvLen> envArr {};
+        processor.copyEnvRing(envArr);
+        juce::Path envPath;
+        for (int ei = 0; ei < SDEQProcessor::kEnvLen; ++ei)
+        {
+            const float ev = envArr[static_cast<size_t>(ei)];
+            const float edb = ev > 1e-6f ? 20.0f * std::log10(ev) : -60.0f;
+            const float enorm = std::clamp((edb + 48.0f) / 48.0f, 0.0f, 1.0f);
+            const float curEx = ex + 2.0f * sc + (ew - 4.0f * sc) * (static_cast<float>(ei) / (SDEQProcessor::kEnvLen - 1));
+            const float curEy = ey + eh - 2.0f * sc - (eh - 4.0f * sc) * enorm;
+            if (ei == 0) envPath.startNewSubPath(curEx, curEy);
+            else         envPath.lineTo(curEx, curEy);
+        }
+        g.setColour(pal.mainAccent);
+        g.strokePath(envPath, sd::ui::strokeType(sd::ui::kLineMid, sc));
+    }
+
+    // Knob Labels & Values: name in mono, value in display. D4: the
+    // name font was 10.0f*sc and is now 10.5f-based with the floor;
+    // the value font keeps Audiowide at 11.5f with the floor.
+    // Rectangles come from knobLabelRects(), shared with the timer's
+    // partial repaints.
     auto drawKnobLabels = [&](const juce::Slider& k, const juce::String& name, const juce::String& val, bool dimmed = false)
     {
-        auto b = k.getBounds().toFloat();
+        const auto rects = knobLabelRects(k, sc, lnf);
         g.setColour(dimmed ? pal.borderLine : pal.textMain);
-        g.setFont(lnf.monoFont(10.0f * sc));
-        g.drawText(name, juce::Rectangle<float>(b.getX() - 6 * sc, b.getY() - 13 * sc, b.getWidth() + 12 * sc, 13 * sc), juce::Justification::centred);
-        g.setFont(lnf.displayFont(11.5f * sc));
-        g.drawText(val,  juce::Rectangle<float>(b.getX() - 6 * sc, b.getBottom(),     b.getWidth() + 12 * sc, 13 * sc), juce::Justification::centred);
+        g.setFont(handMono(lnf, 10.5f, sc));
+        g.drawText(name, rects.name, juce::Justification::centred);
+        g.setFont(handDisp(lnf, 11.5f, sc));
+        g.drawText(val, rects.value, juce::Justification::centred);
     };
 
     drawKnobLabels(freqKnob, "FREQ", fTxt);
@@ -932,6 +1135,8 @@ void SDEQEditor::resized()
     const Layout L = computeLayout(getWidth(), getHeight());
     const float sc = L.sc;
     lnf.setUiScale(sc);
+    // E2: any size/scale change invalidates the static-layer cache.
+    staticCacheValid = false;
     const float gx = L.graphX, gy = L.graphY, gw = L.graphW, gh = L.graphH;
 
     eqGraph.setBounds(juce::Rectangle<float>(gx, gy, gw, gh).toNearestInt());
@@ -947,14 +1152,20 @@ void SDEQEditor::resized()
     const float colW = L.colW;
     const float c1x = L.c1x, c2x = L.c2x, c3x = L.c3x;
 
-    // Band buttons: dynamic grid (bands + "+" + "-"); shrinks as the count grows.
-    // Columns are capped at 6 so "B24" still fits: at 8 columns a button would
-    // be ~20 px wide. 24 bands + "+" + "-" = 26 buttons need 5 rows at 6 columns.
-    const int totalBtns = processor.getNumBands() + 2;
-    const int bbCols = totalBtns <= 14 ? 4 : 6;
-    const int bbRows = (totalBtns + bbCols - 1) / bbCols;
-    const float bbPitch = bbRows <= 3 ? 22.0f * sc : bbRows == 4 ? 17.0f * sc : 14.0f * sc;
-    const float bbH = bbRows <= 3 ? 18.0f * sc : bbRows == 4 ? 15.0f * sc : 13.0f * sc;
+    // E5 (priority 11): fixed band-button grid. The column count (4)
+    // and the row pitch are constant, computed for the maximum
+    // 24 bands + "+" + "-" = 26 buttons = 7 rows, so an existing
+    // button never moves when the band count changes. The button
+    // height fills the pitch (3.5 px row gap), and active/slope sit
+    // at the section bottom (y 424, 4 px above the type row at 448),
+    // so at 24 bands the grid ends 3.5 px above them with no leftover
+    // blank (the former layout left 47 px at 24 bands and moved every
+    // button when the column count switched 4 -> 6).
+    constexpr int bbCols = 4;
+    constexpr int bbRowsMax = 7; // ceil((24 + 2) / 4)
+    const float activeY = L.oy + 424.0f * sc;
+    const float bbPitch = (activeY - L.controlsTop) / static_cast<float>(bbRowsMax);
+    const float bbH = bbPitch - 3.5f * sc;
     const float bbW = colW / static_cast<float>(bbCols) - 3 * sc;
     auto bandBtnBounds = [&](int idx)
     {
@@ -968,8 +1179,8 @@ void SDEQEditor::resized()
     minusBtn.setBounds(bandBtnBounds(processor.getNumBands() + 1));
     // Same 2 px outer insets and 4 px gap as the column 2/3 bottom buttons.
     const float halfW = (colW - 8 * sc) * 0.5f;
-    activeBtn.setBounds(juce::Rectangle<float>(c1x + 2 * sc, L.oy + 416 * sc, halfW, 20 * sc).toNearestInt());
-    slopeBtn.setBounds(juce::Rectangle<float>(c1x + halfW + 6 * sc, L.oy + 416 * sc, halfW, 20 * sc).toNearestInt());
+    activeBtn.setBounds(juce::Rectangle<float>(c1x + 2 * sc, activeY, halfW, 20 * sc).toNearestInt());
+    slopeBtn.setBounds(juce::Rectangle<float>(c1x + halfW + 6 * sc, activeY, halfW, 20 * sc).toNearestInt());
 
     // Type buttons: 2 px outer insets on both sides, 3 px gaps between.
     const float typeW = (colW - 13 * sc) / 4.0f;
@@ -1026,5 +1237,35 @@ void SDEQEditor::timerCallback()
 
     eqGraph.updateSpectrum(isSilent);
     updateControlStates();
-    repaint();
+
+    // E2 (priority 18): partial repaints instead of a full repaint.
+    // The graph repaints itself; the editor repaints only the meter
+    // area, the sidebar dynamic-text area and the knob label
+    // rectangles. Buttons, the combo box and the sliders repaint
+    // themselves when updateControlStates() or their attachments
+    // change their state, and discrete actions (band select, preset,
+    // A/B, menus) still call the full repaint() at their call sites,
+    // so no display path goes stale. A render-scale (DPI) change
+    // invalidates the static cache and forces one full repaint.
+    const float rs = juce::Component::getApproximateScaleFactorForComponent(this);
+    if (staticCacheValid && std::abs(rs - cachedRenderScale) > 0.001f)
+    {
+        staticCacheValid = false;
+        repaint();
+        return;
+    }
+
+    const Layout L = computeLayout(getWidth(), getHeight());
+    const float sc = L.sc;
+    eqGraph.repaint();
+    repaint(juce::Rectangle<float>(L.meterX, L.graphY, L.meterW, L.graphH).toNearestInt());
+    repaint(juce::Rectangle<float>(L.ox + 10.0f * sc, L.oy + 50.0f * sc,
+                                   144.0f * sc, 188.0f * sc).toNearestInt());
+    for (auto* knob : { &freqKnob, &gainKnob, &qKnob, &dynRngKnob, &dynThrKnob,
+                        &atkKnob, &relKnob, &outKnob, &scaleKnob })
+    {
+        const auto rects = knobLabelRects(*knob, sc, lnf);
+        repaint(rects.name.toNearestInt().expanded(1));
+        repaint(rects.value.toNearestInt().expanded(1));
+    }
 }
