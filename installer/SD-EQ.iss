@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.11"
+  #define MyAppVersion "1.1.12"
 #endif
 #ifndef Vst3SourceDir
   #define Vst3SourceDir "..\build\SD_EQ_artefacts\Release\VST3\SD-EQ.vst3"
