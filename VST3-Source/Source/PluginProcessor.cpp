@@ -170,6 +170,7 @@ void SDEQProcessor::prepareToPlay(double sampleRate, int)
     charStage.prepare(sampleRate);
     charStage.setMode(std::clamp(static_cast<int>(charModePtr->load(std::memory_order_relaxed)), 0, 2));
     charStage.reset(); // snap mode blends to the prepared mode
+    charWasWet = true; // fresh snapped state: no reprime on first wet sample
     dryDelay.prepare(kLatencySamples);
     soloDelay.prepare(kLatencySamples);
     soloFilter.prepare(sampleRate);
@@ -397,6 +398,9 @@ void SDEQProcessor::resetWetState() noexcept
     soloFilter.reset();
     charStage.reset();
     soloDelay.reset();
+    // State was reset to a clean, snapped start: the wet path resumes
+    // without a reprime.
+    charWasWet = true;
 }
 
 void SDEQProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -449,7 +453,11 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
         bands[static_cast<size_t>(i)].setTarget(bp, scaleMul);
         if (bp.active) activeIdx[static_cast<size_t>(activeCount++)] = i;
     }
-    if (eqChanged) { lastAgScale = scaleMul; agDirty.store(true, std::memory_order_relaxed); }
+    // Record the compared values here, not only in the Auto Gain
+    // recalculation below: with Auto Gain off, a stale lastAgNumBands
+    // would keep eqChanged true (and re-store agDirty) every block.
+    // agDirty itself stays set until Auto Gain next recalculates.
+    if (eqChanged) { lastAgScale = scaleMul; lastAgNumBands = numBands; agDirty.store(true, std::memory_order_relaxed); }
 
     // exchange(false) so a message-thread store(true) during the
     // computation is not lost: it stays set and recomputes next block.
@@ -486,7 +494,6 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
             sumDb += 10.0f * std::log10(std::max(1e-8f, 0.5f * (m1 + m2)));
         }
         cachedAutoGainDb = std::clamp(-(sumDb / 24.0f), -12.0f, 12.0f);
-        lastAgNumBands = numBands;
     }
     const float agDb = autoGainOn ? cachedAutoGainDb : 0.0f;
     autoGainDb.store(agDb, std::memory_order_relaxed);
@@ -522,11 +529,11 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
             outGainS.setTargetValue(outTarget);
         }
     }
-    // The wet path is processed while the crossfade mix is above zero;
-    // solo and settled bypass do not consume outGainS per sample, so
+    // The wet, solo, and Character-history paths all consume outGainS
+    // per sample. Only settled bypass with Character off does not, so
     // advance it here to avoid a stale gain on release.
     const bool wetActive = bypassFader.isRamping() || bypassFader.currentMix() > 0.0f;
-    if (!wetActive || soloOn)
+    if (!wetActive && charMode == 0)
         outGainS.skip(numSamples);
 
     const int sbIdx = std::clamp(soloBandIdx.load(std::memory_order_relaxed), 0, numBands - 1);
@@ -554,39 +561,80 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
     {
         float l = std::isfinite(chL[s]) ? chL[s] : 0.0f;
         float r = mainCh >= 2 ? (std::isfinite(chR[s]) ? chR[s] : 0.0f) : l;
-        const float preMono = 0.5f * (l + r);
         const float scL = scPtrL ? scPtrL[s] : 0.0f;
         const float scR = scPtrR ? scPtrR[s] : 0.0f;
-        const float inM = preMono, inS = 0.5f * (l - r);
-        preMEnv += (inM * inM - preMEnv) * deltaC;
-        preSEnv += (inS * inS - preSEnv) * deltaC;
 
         float dryL = l, dryR = r;
         dryDelay.process(dryL, dryR);
 
+        // Pre measurements use the delayed dry signal so they line up
+        // sample-for-sample with the post measurements (every output
+        // path carries the same 32-sample latency).
+        const float preMono = 0.5f * (dryL + dryR);
+        const float inM = preMono, inS = 0.5f * (dryL - dryR);
+        preMEnv += (inM * inM - preMEnv) * deltaC;
+        preSEnv += (inS * inS - preSEnv) * deltaC;
+
         const float mix = bypassFader.getNextMix();
         float outL = dryL, outR = dryR;
-        if (mix > 0.0f)
+        // The Character stage always sees a continuous input stream:
+        // while soloed or bypassed only the history is recorded, and
+        // returning to the wet path re-primes from that history so
+        // the oversampler does not resume from a stale state.
+        const bool wetNow = mix > 0.0f && !soloOn;
+        if (wetNow)
         {
             float wetL = l, wetR = r;
-            if (soloOn)
-            {
-                soloFilter.process(wetL, wetR, sb.stereo);
-                soloDelay.process(wetL, wetR);
-            }
-            else
-            {
-                for (int ai = 0; ai < activeCount; ++ai)
-                    bands[static_cast<size_t>(activeIdx[static_cast<size_t>(ai)])].processSample(wetL, wetR, scL, scR);
-                const float og = outGainS.getNextValue();
-                wetL *= og; wetR *= og;
-                charStage.process(wetL, wetR);
-            }
+            for (int ai = 0; ai < activeCount; ++ai)
+                bands[static_cast<size_t>(activeIdx[static_cast<size_t>(ai)])].processSample(wetL, wetR, scL, scR);
+            const float og = outGainS.getNextValue();
+            wetL *= og; wetR *= og;
+            if (!charWasWet)
+                charStage.reprime();
+            charStage.process(wetL, wetR);
             wetL = std::clamp(wetL, -4.0f, 4.0f);
             wetR = std::clamp(wetR, -4.0f, 4.0f);
             outL = dryL + (wetL - dryL) * mix;
             outR = dryR + (wetR - dryR) * mix;
         }
+        else if (mix > 0.0f)
+        {
+            // Solo: the solo path still listens to the raw input, but
+            // the EQ output is computed for the Character history.
+            float eqL = l, eqR = r;
+            for (int ai = 0; ai < activeCount; ++ai)
+                bands[static_cast<size_t>(activeIdx[static_cast<size_t>(ai)])].processSample(eqL, eqR, scL, scR);
+            const float og = outGainS.getNextValue();
+            eqL *= og; eqR *= og;
+            charStage.recordOnly(eqL, eqR);
+            float wetL = l, wetR = r;
+            soloFilter.process(wetL, wetR, sb.stereo);
+            soloDelay.process(wetL, wetR);
+            wetL = std::clamp(wetL, -4.0f, 4.0f);
+            wetR = std::clamp(wetR, -4.0f, 4.0f);
+            outL = dryL + (wetL - dryL) * mix;
+            outR = dryR + (wetR - dryR) * mix;
+        }
+        else
+        {
+            // Fully bypassed: record the EQ output while Character is
+            // on (bands keep running), otherwise the raw input, so the
+            // history stays continuous for a later reprime.
+            if (charMode > 0)
+            {
+                float eqL = l, eqR = r;
+                for (int ai = 0; ai < activeCount; ++ai)
+                    bands[static_cast<size_t>(activeIdx[static_cast<size_t>(ai)])].processSample(eqL, eqR, scL, scR);
+                const float og = outGainS.getNextValue();
+                eqL *= og; eqR *= og;
+                charStage.recordOnly(eqL, eqR);
+            }
+            else
+            {
+                charStage.recordOnly(l, r);
+            }
+        }
+        charWasWet = wetNow;
         l = outL; r = outR;
 
         chL[s] = l;
@@ -662,6 +710,11 @@ void SDEQProcessor::setStateInformation(const void* data, int sizeInBytes)
         if (!hasNumBands)
             if (auto* param = apvts.getParameter("num_bands"))
                 param->setValueNotifyingHost(param->convertTo0to1(12.0f));
+        // The restored state replaces every Auto Gain input at once.
+        // The next block's eqChanged diff would catch it, but notify
+        // explicitly like toggleAB() and the preset paths do, so the
+        // recalculation does not depend on the diff thresholds.
+        agDirty.store(true, std::memory_order_relaxed);
     }
 }
 

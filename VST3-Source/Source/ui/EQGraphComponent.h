@@ -519,11 +519,12 @@ private:
         int best = -1;
         float bestD = maxDist;
         const float ly0 = dbToY(0.0f, gy, gh);
-        for (int b = 0; b < processor.getNumBands(); ++b)
+        const float scaleMul = processor.apvts.getRawParameterValue("scale")->load() * 0.01f;
+        const int numBands = processor.getNumBands();
+        for (int b = 0; b < numBands; ++b)
         {
             const auto bp = processor.getBandParamsSnapshot(b);
             const float nx = freqToX(bp.freqHz, gx, gw);
-            const float scaleMul = processor.apvts.getRawParameterValue("scale")->load() * 0.01f;
             const float ny = (static_cast<int>(bp.type) >= 3) ? ly0 : std::clamp(dbToY(bp.gainDb * scaleMul, gy, gh), gy + 5.0f * lnfRef.getUiScale(), gy + gh - 5.0f * lnfRef.getUiScale());
             const float d = pos.getDistanceFrom({ nx, ny });
             if (d < bestD) { bestD = d; best = b; }

@@ -16,7 +16,7 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 - **8 filter types**: `BELL`, `LSHF` (Low Shelf), `HSHF` (High Shelf), `HPF` (High Pass), `LPF` (Low Pass), `NTCH` (Notch), `BPF` (Band Pass), `APF` (All Pass).
 - **Slope selection**: HPF and LPF slopes are `6 / 12 / 24 / 48 dB/oct` in JSFX and `6 / 12 / 18 / 24 / 36 / 48 dB/oct` in VST3.
 - **Slope cascade (by design)**: The 24 dB and 48 dB slopes repeat same-Q stages (2 stages for 24 dB, 4 stages for 48 dB). Attenuation at the cutoff frequency is -6 dB at 24 dB and -12 dB at 48 dB, unlike a Butterworth alignment (-3 dB).
-- **TPT SVF DSP with decramping**: Uses Zavalishin's trapezoidal State Variable Filter topology. Q is decramped near Nyquist with `sin(ω0)/ω0`. Parameter smoothing is about 5 ms, and latency is 0. Decramping applies to Bell, Shelf, Notch, Band Pass, and All Pass. It does not apply to HPF and LPF: applying it would lower their Q too much at high frequencies, so their effective Q rises at high frequencies.
+- **TPT SVF DSP with decramping**: Uses Zavalishin's trapezoidal State Variable Filter topology. Q is decramped near Nyquist with `sin(ω0)/ω0`. Parameter smoothing is about 5 ms. Latency is 0 samples in the JSFX version and a fixed 32 samples in the VST3 version (compensation for the Character 2x oversampling, in all modes). Decramping applies to Bell, Shelf, Notch, Band Pass, and All Pass. It does not apply to HPF and LPF: applying it would lower their Q too much at high frequencies, so their effective Q rises at high frequencies.
 - **Output safety clamp**: When the EQ is enabled, the output is clamped to ±4.0 (about +12 dBFS).
 - **Per-band dynamic EQ**: Threshold, Range, Attack, Release, internal / external sidechain (channels 3/4), and sidechain pre-filters (in VST3: `Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz`).
 - **Stereo / M-S processing**: Each band routes to `Stereo`, `Mid`, `Side`, `Left`, or `Right`.
@@ -24,6 +24,19 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 - **Global controls**: Output Gain, Gain Scale, Auto Gain, Bypass, Character Mode (`CLN` / `SBT` / `WRM` in VST3), A/B Compare (VST3), and 13 factory presets.
 - **Auto Gain**: Evaluates 24 logarithmically spaced points from 80 Hz to 10 kHz. HP/LP bands are excluded from the evaluation. Compensation is limited to ±12 dB. Only static gain is evaluated; gain changes from dynamic EQ are not included.
 - **UI**: Uses the Audiowide and Share Tech Mono fonts. Colors use a fixed Light / Orange palette. There is no theme switch.
+
+## JSFX and VST3 differences
+
+| Item | JSFX | VST3 |
+| :--- | :--- | :--- |
+| Maximum bands | 20 | 24 |
+| HPF / LPF slopes | 6 / 12 / 24 / 48 dB/oct | 6 / 12 / 18 / 24 / 36 / 48 dB/oct |
+| Sidechain pre-filter | No | `Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz` |
+| Character Mode | No | `CLN` / `SBT` / `WRM` |
+| A/B compare | No | Yes |
+| Latency | 0 samples | Fixed 32 samples |
+| Factory presets | Import the `.rpl` library | Built-in programs (select in the editor preset box) |
+| Parameter count | 246 sliders | 319 parameters |
 
 ## Glossary
 
@@ -54,6 +67,8 @@ Installer (recommended):
 1. Download `SD-EQ-<version>-win64-setup.exe` from the Releases page and run it.
 2. `SD-EQ.vst3` is placed in `C:\Program Files\Common Files\VST3\SD-Audio\`. If Windows SmartScreen shows a warning, select "More info" and then "Run anyway".
 3. Restart the DAW and load `SD-EQ` from the plugin list. To uninstall, use "Apps" in the Windows Settings.
+
+The installer automatically removes the legacy manual location `C:\Program Files\Common Files\VST3\SD-EQ.vst3` (the install location moves to the `SD-Audio` subfolder). To keep a manually placed older version, move it elsewhere before running the installer.
 
 ZIP (manual placement):
 
@@ -106,7 +121,7 @@ In parameter IDs, `bN` is the band number (1-24 in VST3, 1-20 in JSFX). `type`, 
 
 ## Factory Presets
 
-The 13 factory presets in the JSFX preset library (`JSFX/SD-EQ.jsfx.rpl`). VST3 presets are loaded through the DAW's preset function.
+The 13 factory presets. In the JSFX version, import the preset library (`JSFX/SD-EQ.jsfx.rpl`); in the VST3 version, select them as built-in programs in the editor preset box.
 
 | No. | Name |
 | :--- | :--- |

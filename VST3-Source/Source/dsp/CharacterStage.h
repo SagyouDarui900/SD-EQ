@@ -17,8 +17,10 @@ namespace sd::dsp
 //
 // The oversampler only runs while Character is on or fading; the input
 // history ring keeps recording in mode 0, and switching on replays the
-// last samples through the oversampler ("priming") so the filter and
-// DC-blocker state match continuous running.
+// last ~85 ms through the oversampler and the DC blocker ("priming")
+// so the filter and DC-blocker state match continuous running. The
+// DC blocker has a ~32 ms time constant, so a short replay cannot
+// settle it: the replay length is what bounds the switch-on error.
 class CharacterStage
 {
 public:
@@ -30,6 +32,10 @@ public:
         computeHalfband();
         dcCoeff = std::exp(-6.28318530718f * 5.0f / static_cast<float>(std::max(8000.0, sampleRate)));
         blendStep = 1.0f / std::max(1.0f, 0.010f * static_cast<float>(sampleRate));
+        // ~85 ms of replay: about 2.7 DC-blocker time constants, which
+        // leaves under 7% of the initial state error. The cap keeps the
+        // replay inside the input history ring (16384 samples).
+        primeSteps = std::clamp(static_cast<int>(std::lround(sampleRate * 0.085)), 512, 16000);
         reset();
     }
 
@@ -49,15 +55,49 @@ public:
     int getMode() const noexcept { return targetMode; }
     static constexpr int getLatencySamples() noexcept { return kLatencySamples; }
 
+    // Record input history without running the oversampler (used while
+    // soloed or bypassed): the history stays continuous so a later
+    // reprime replays the true recent input instead of a stale window.
+    void recordOnly(float l, float r) noexcept
+    {
+        channels[0].record(l);
+        channels[1].record(r);
+    }
+
+    // Restart from the dry path with a fresh prime (used when the wet
+    // path resumes after solo or bypass, while the oversampler state
+    // was not advancing).
+    void reprime() noexcept
+    {
+        if (targetMode > 0)
+        {
+            charOnBlend = 0.0f;
+            osRunning = false;
+            for (auto& ch : channels) ch.cancelPrime();
+        }
+    }
+
     void process(float& l, float& r) noexcept
     {
         if (!std::isfinite(l)) l = 0.0f;
         if (!std::isfinite(r)) r = 0.0f;
-        advanceBlends();
+        // While priming, the blends stay frozen: the replay uses the
+        // nlBlend it started with, and the crossfade starts only once
+        // the oversampler state has caught up.
+        const bool priming = channels[0].priming || channels[1].priming;
+        if (!priming)
+            advanceBlends();
         if (targetMode > 0 && !osRunning)
         {
-            for (auto& ch : channels) ch.prime(hUp, hDn, nlBlend);
+            for (auto& ch : channels) ch.beginPrime(primeSteps);
             osRunning = true;
+        }
+        else if (targetMode == 0 && priming)
+        {
+            // Switched back off before the replay finished: the output
+            // never left the dry path, so just abandon the replay.
+            for (auto& ch : channels) ch.cancelPrime();
+            osRunning = false;
         }
         l = channels[0].process(l, hUp, hDn, osRunning, charOnBlend, nlBlend, dcCoeff);
         r = channels[1].process(r, hUp, hDn, osRunning, charOnBlend, nlBlend, dcCoeff);
@@ -92,9 +132,9 @@ public:
 private:
     static constexpr int kTaps = 65;          // halfband length at 2x rate (2*M+1, M=32)
     static constexpr int kHalf = kTaps / 2;   // 32
-    static constexpr int kXHistSize = 128;
+    // Input history must cover the priming replay plus the FIR span.
+    static constexpr int kXHistSize = 16384;
     static constexpr int kUHistSize = 256;
-    static constexpr int kPrimeSteps = 40;    // base samples replayed on switch-on
 
     struct Channel
     {
@@ -111,6 +151,16 @@ private:
             xWp = 0;
             uWp = 0;
             dcState = dcPrev = 0.0f;
+            priming = false;
+            primeNext = 0;
+            primeRemaining = 0;
+            primeDcInit = false;
+        }
+
+        void record(float x) noexcept
+        {
+            xHist[static_cast<size_t>(xWp)] = x;
+            xWp = (xWp + 1) & (kXHistSize - 1);
         }
 
         float xAt(int wpIdx, int delay) const noexcept
@@ -142,17 +192,39 @@ private:
             return z;
         }
 
-        // Replay recent input history so the oversampler state matches
-        // continuous running, and warm-start the DC blocker at the last
-        // oversampled value (its steady state for a constant input).
-        void prime(const std::array<float, kTaps>& hUp, const std::array<float, kTaps>& hDn, float nlBlend) noexcept
+        // Priming replays recent input history through the oversampler
+        // and the DC blocker so both states match continuous running.
+        // The DC blocker starts from the first replayed value (close
+        // to its running state for audio signals, whose blocker output
+        // tracks the input); the remaining error is the DC content at
+        // that moment, and the replay length decays it by
+        // dcCoeff^steps. Starting from dcState = 0 instead would match
+        // only a pure DC input and would pull the output toward zero
+        // for tens of milliseconds on ordinary audio.
+        //
+        // The replay is spread over the following samples (a bounded
+        // number of steps per output sample) instead of running in
+        // one block: the full replay costs about 1 ms of CPU, which
+        // would overrun small buffers at high sample rates. While
+        // priming, the output stays on the delayed dry path (exactly
+        // the mode-0 output), and the replay chases the write
+        // position; every sample is oversampled exactly once, either
+        // by the replay or by the normal path after catch-up.
+        bool priming = false;
+        int primeNext = 0;      // next history index to replay (monotonic; osSampleAt masks it)
+        int primeRemaining = 0; // samples before the current one still awaiting replay
+        bool primeDcInit = false;
+        static constexpr int kPrimeChunk = 8; // replay steps per output sample
+
+        void beginPrime(int steps) noexcept
         {
-            float lastZ = 0.0f;
-            for (int i = 0; i < kPrimeSteps; ++i)
-                lastZ = osSampleAt(xWp - kPrimeSteps + i, hUp, hDn, nlBlend);
-            dcState = lastZ;
-            dcPrev = lastZ;
+            priming = true;
+            primeNext = xWp - steps;
+            primeRemaining = steps;
+            primeDcInit = false;
         }
+
+        void cancelPrime() noexcept { priming = false; }
 
         float process(float x, const std::array<float, kTaps>& hUp, const std::array<float, kTaps>& hDn,
                       bool osRunning, float charOnBlend, float nlBlend, float dcCoeff) noexcept
@@ -160,7 +232,30 @@ private:
             xHist[static_cast<size_t>(xWp)] = x;
             const float delayed = xAt(xWp, kLatencySamples);
             float out = delayed;
-            if (osRunning)
+            if (priming)
+            {
+                for (int budget = kPrimeChunk; budget > 0 && primeRemaining > 0; --budget, --primeRemaining)
+                {
+                    const float z = osSampleAt(primeNext++, hUp, hDn, nlBlend);
+                    if (!primeDcInit)
+                    {
+                        dcState = z;
+                        dcPrev = z;
+                        primeDcInit = true;
+                    }
+                    else
+                    {
+                        const float dcOut = z - dcPrev + dcCoeff * dcState;
+                        dcPrev = z;
+                        dcState = dcOut;
+                    }
+                }
+                if (primeRemaining == 0)
+                    priming = false; // caught up: fall through to the normal path
+                else
+                    ++primeRemaining; // the current sample joins the replay queue
+            }
+            if (osRunning && !priming)
             {
                 const float z = osSampleAt(xWp, hUp, hDn, nlBlend);
                 // 5 Hz DC blocker on the oversampled path (the even-order
@@ -240,6 +335,7 @@ private:
 
     double sr = 48000.0;
     int targetMode = 0;
+    int primeSteps = 4080;
     bool osRunning = false;
     float charOnBlend = 0.0f, nlBlend = 0.0f, blendStep = 0.002f, dcCoeff = 0.9993f;
     std::array<float, kTaps> hUp {}, hDn {};

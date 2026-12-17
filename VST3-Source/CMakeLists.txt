@@ -7,6 +7,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Expects JUCE 8 in ./JUCE or system-installed
 add_subdirectory(JUCE)
 
+# Copying to the system VST3 folder needs write access there; CI and
+# packaging builds turn this off and take the artefact from the build tree.
+option(SD_EQ_COPY_PLUGIN_AFTER_BUILD "Copy the VST3 to the system VST3 folder after building" ON)
+
 juce_add_plugin(SD_EQ
     VERSION 1.1.12
     COMPANY_NAME "SD-Audio"
@@ -15,7 +19,7 @@ juce_add_plugin(SD_EQ
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    COPY_PLUGIN_AFTER_BUILD ${SD_EQ_COPY_PLUGIN_AFTER_BUILD}
     PLUGIN_MANUFACTURER_CODE SDsr
     PLUGIN_CODE SDeq
     FORMATS VST3

@@ -322,12 +322,22 @@ SDEQEditor::~SDEQEditor()
     setLookAndFeel(nullptr);
 }
 
-void SDEQEditor::selectBand(int b)
+// Clamp the selection into range and sync every consumer (graph,
+// solo index, knob attachments). Split out of selectBand() so
+// updateControlStates() can reuse it without recursing through
+// selectBand()'s own updateControlStates() call.
+void SDEQEditor::syncSelectedBand()
 {
-    selectedBand = std::clamp(b, 0, processor.getNumBands() - 1);
+    selectedBand = std::clamp(selectedBand, 0, processor.getNumBands() - 1);
     eqGraph.setSelectedBand(selectedBand);
     processor.setSelectedBandForSolo(selectedBand);
     rebindBandAttachments();
+}
+
+void SDEQEditor::selectBand(int b)
+{
+    selectedBand = b;
+    syncSelectedBand();
     updateControlStates();
     repaint();
 }
@@ -423,13 +433,8 @@ void SDEQEditor::updateControlStates()
 {
     const int numBands = processor.getNumBands();
     if (selectedBand >= numBands)
-    {
         // Count shrank (preset load, A/B toggle, automation): move selection into range
-        selectedBand = numBands - 1;
-        eqGraph.setSelectedBand(selectedBand);
-        processor.setSelectedBandForSolo(selectedBand);
-        rebindBandAttachments();
-    }
+        syncSelectedBand();
     const auto bp = processor.getBandParamsSnapshot(selectedBand);
     if (numBands != layoutNumBands)
     {

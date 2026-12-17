@@ -123,6 +123,7 @@ private:
     sd::dsp::StereoDelayLine dryDelay;
     sd::dsp::StereoDelayLine soloDelay;
     sd::dsp::CharacterStage charStage;
+    bool charWasWet = false; // wet path was active on the previous sample
     bool prevTargetBypass = false;
     bool bypassSettledResetDone = true;
 

@@ -5,6 +5,7 @@
 #include "../Source/dsp/CharacterStage.h"
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -452,6 +453,87 @@ int main()
             check(maxDiff < 0.01f, "charMode switch-on priming matches continuous running");
             check(maxDelta < 0.20f, "charMode switch is click-free (max delta bounded)");
         }
+        // Switch-on transient vs continuous running, measured after
+        // priming plus the 10 ms crossfade (priming is spread over
+        // ~12 ms at 48 kHz, so measurement starts at 25 ms): priming
+        // must settle the DC blocker, not just the FIR state.
+        // Low-frequency and DC-offset inputs are the cases a short
+        // replay gets wrong (the blocker time constant is ~32 ms).
+        for (int mode = 1; mode <= 2; ++mode)
+        {
+            struct Case { const char* name; std::function<float(int)> fn; };
+            const Case cases[] = {
+                { "50Hz", [](int n) { return 0.8f * std::sin(6.28318530718f * 50.0f * static_cast<float>(n) / 48000.0f); } },
+                { "DC+100Hz", [](int n) { return 0.2f + 0.5f * std::sin(6.28318530718f * 100.0f * static_cast<float>(n) / 48000.0f); } },
+                { "DC", [](int) { return 0.3f; } },
+            };
+            for (const auto& c : cases)
+            {
+                CharacterStage ref; ref.prepare(sr); ref.setMode(mode);
+                CharacterStage sw; sw.prepare(sr); sw.setMode(0);
+                const int N = 48000, switchAt = 24000;
+                float maxDiff = 0.0f;
+                for (int n = 0; n < N; ++n)
+                {
+                    if (n == switchAt) sw.setMode(mode);
+                    const float x = c.fn(n);
+                    float lr = x, rr = x, ls = x, rs = x;
+                    ref.process(lr, rr);
+                    sw.process(ls, rs);
+                    if (n >= switchAt + 1200 && n < switchAt + 4800)
+                        maxDiff = std::max(maxDiff, std::abs(lr - ls));
+                }
+                std::printf("  char switch mode%d %s: post-fade maxDiff=%.5f\n", mode, c.name, static_cast<double>(maxDiff));
+                check(maxDiff < 0.02f, "charMode switch-on DC-blocker priming matches continuous running");
+            }
+        }
+        // Same switch-on check at 192 kHz, where the replay cap is the
+        // binding limit (16000 steps = 83 ms, about 2.6 time constants).
+        {
+            const double sr192 = 192000.0;
+            CharacterStage ref; ref.prepare(sr192); ref.setMode(2);
+            CharacterStage sw; sw.prepare(sr192); sw.setMode(0);
+            const int N = 192000, switchAt = 96000;
+            float maxDiff = 0.0f;
+            for (int n = 0; n < N; ++n)
+            {
+                if (n == switchAt) sw.setMode(2);
+                const float x = 0.2f + 0.5f * std::sin(6.28318530718f * 100.0f * static_cast<float>(n) / static_cast<float>(sr192));
+                float lr = x, rr = x, ls = x, rs = x;
+                ref.process(lr, rr);
+                sw.process(ls, rs);
+                if (n >= switchAt + 4800 && n < switchAt + 19200)
+                    maxDiff = std::max(maxDiff, std::abs(lr - ls));
+            }
+            std::printf("  char switch mode2 DC+100Hz @192k: post-fade maxDiff=%.5f\n", static_cast<double>(maxDiff));
+            check(maxDiff < 0.02f, "charMode switch-on priming matches continuous running at 192 kHz");
+        }
+        // Rapid mode toggling across the priming window (on-off-on
+        // within a few milliseconds) stays finite and settles to the
+        // continuous-running output.
+        {
+            CharacterStage ref; ref.prepare(sr); ref.setMode(2);
+            CharacterStage sw; sw.prepare(sr); sw.setMode(0);
+            const int N = 48000;
+            float maxDiff = 0.0f;
+            bool finite = true;
+            for (int n = 0; n < N; ++n)
+            {
+                if (n == 24000) sw.setMode(2);
+                if (n == 24100) sw.setMode(0);
+                if (n == 24200) sw.setMode(1);
+                if (n == 24300) sw.setMode(2);
+                const float x = 0.2f + 0.5f * std::sin(6.28318530718f * 100.0f * static_cast<float>(n) / 48000.0f);
+                float lr = x, rr = x, ls = x, rs = x;
+                ref.process(lr, rr);
+                sw.process(ls, rs);
+                finite = finite && std::isfinite(ls) && std::isfinite(rs);
+                if (n >= 28800)
+                    maxDiff = std::max(maxDiff, std::abs(lr - ls));
+            }
+            std::printf("  char rapid toggle: settled maxDiff=%.5f\n", static_cast<double>(maxDiff));
+            check(finite && maxDiff < 0.01f, "charMode rapid toggling settles to continuous running");
+        }
         // DC offset after settling stays near zero in mode 2.
         {
             CharacterStage cs; cs.prepare(sr); cs.setMode(2);
@@ -529,6 +611,66 @@ int main()
         }
         check(ok, "HP 20 Hz behaves sanely at 44.1/48/96/192 kHz");
         check(std::abs(dynSteady48 - dynSteady192) < 0.2f, "dyn steady-state gain matches at 48 kHz and 192 kHz");
+    }
+
+    // 13. Dynamic ticks idle below the envelope floor: Dyn Range raised
+    //     during silence must still engage on the next onset (the
+    //     detector coefficients are computed before the envelope can
+    //     rise), and the dynamic gain returns to exactly 0 in silence.
+    {
+        SVFBand band;
+        band.prepare(sr);
+        auto p = bell(1000.0f, 0.0f, 1.0f);
+        p.dynRangeDb = 0.0f;
+        p.dynThreshDb = -24.0f;
+        p.dynAttackMs = 1.0f;
+        band.setTarget(p, 1.0f);
+        // Settle with Dyn Range off, then raise it during silence.
+        for (int n = 0; n < 4800; ++n) { float l = 0.0f, r = 0.0f; band.processSample(l, r, 0.0f, 0.0f); }
+        p.dynRangeDb = -12.0f;
+        band.setTarget(p, 1.0f);
+        for (int n = 0; n < 4800; ++n) { float l = 0.0f, r = 0.0f; band.processSample(l, r, 0.0f, 0.0f); }
+        check(band.getLiveDynGainDb() == 0.0f, "dyn gain is 0 in silence after raising Dyn Range");
+        // Onset: the dynamic cut must engage promptly.
+        float peak = 0.0f;
+        for (int n = 0; n < 48000; ++n)
+        {
+            float l = 0.5f * std::sin(6.28318530718f * 1000.0f * static_cast<float>(n) / static_cast<float>(sr));
+            float r = l;
+            band.processSample(l, r, 0.0f, 0.0f);
+            if (n >= 24000) peak = std::max(peak, std::abs(l));
+        }
+        check(peak < 0.45f, "dyn cut engages on onset after silence");
+        check(band.getLiveDynGainDb() < -1.0f, "dyn gain is active after onset");
+        // Back to silence: the gain returns to 0 and stays there.
+        for (int n = 0; n < 48000; ++n) { float l = 0.0f, r = 0.0f; band.processSample(l, r, 0.0f, 0.0f); }
+        check(band.getLiveDynGainDb() == 0.0f, "dyn gain returns to 0 in silence");
+    }
+
+    // 14. Detector coefficients follow a frequency change made while
+    //     Dyn Range was off: raising Dyn Range afterwards must detect
+    //     at the new frequency, not the old one.
+    {
+        SVFBand band;
+        band.prepare(sr);
+        auto p = bell(100.0f, 0.0f, 1.0f);
+        p.dynRangeDb = -12.0f;
+        p.dynThreshDb = -24.0f;
+        p.dynAttackMs = 1.0f;
+        band.setTarget(p, 1.0f);
+        (void) sinePeak(band, 100.0f, sr, 48000); // detector settles at 100 Hz
+        check(band.getLiveDynGainDb() < -1.0f, "dyn gain active at 100 Hz");
+        p.dynRangeDb = 0.0f;
+        band.setTarget(p, 1.0f);
+        p.freqHz = 8000.0f;
+        band.setTarget(p, 1.0f);
+        for (int n = 0; n < 4800; ++n) { float l = 0.0f, r = 0.0f; band.processSample(l, r, 0.0f, 0.0f); }
+        p.dynRangeDb = -12.0f;
+        band.setTarget(p, 1.0f);
+        for (int n = 0; n < 4800; ++n) { float l = 0.0f, r = 0.0f; band.processSample(l, r, 0.0f, 0.0f); }
+        const float peak8k = sinePeak(band, 8000.0f, sr, 48000);
+        check(peak8k < 0.45f, "dyn cut engages at new frequency after Dyn Range raised");
+        check(band.getLiveDynGainDb() < -1.0f, "dyn gain active at new frequency");
     }
 
     std::printf(failures == 0 ? "ALL PASS\n" : "%d FAILURES\n", failures);

@@ -164,7 +164,11 @@ public:
         if (!std::isfinite(scR)) scR = 0.0f;
         if (!active) { dynGainDb.store(0.0f, std::memory_order_relaxed); return; }
 
-        ++samplesSinceTick;
+        // Saturate: the ramp length clamps to coeffInterval anyway,
+        // and an unbounded count would overflow after hours of idle
+        // ticks (about 12.4 h at 48 kHz for a signed int).
+        if (samplesSinceTick < coeffInterval)
+            ++samplesSinceTick;
         const bool movingPre = freqS.isSmoothing() || gainS.isSmoothing() || qS.isSmoothing();
         const float fc = std::clamp(freqS.getNextValue(), 20.0f, static_cast<float>(sr * 0.45));
         const float gdb = gainS.getNextValue();
@@ -180,7 +184,20 @@ public:
         // Control-rate coefficient update: transcendental functions run
         // only at the tick, coefficients are linearly interpolated
         // between ticks. The envelope below stays sample-accurate.
-        const bool needTick = !coeffValid || movingPre || dynActive || finalTickPending;
+        // Dynamic ticks idle while the envelope is below the floor
+        // (-120 dB, where the dynamic gain is 0 by construction): the
+        // envAtTick term keeps one final tick that returns the dynamic
+        // gain to 0 as the envelope falls through the floor, and the
+        // countdown stays at 0 so the first tick after an onset is
+        // immediate. The detector condition stays in: the envelope
+        // itself runs on the detector coefficients, so they must be
+        // computed before the envelope can rise at all. A frequency
+        // or Q change made while Dyn Range was off leaves the
+        // detector on the old values (detFc/detQv), so it forces a
+        // tick even in silence.
+        const bool detStale = !detValid || fc != detFc || qv != detQv;
+        const bool dynTickWanted = dynActive && (detStale || scDirty || env >= kEnvFloor || envAtTick >= kEnvFloor);
+        const bool needTick = !coeffValid || movingPre || dynTickWanted || finalTickPending;
         if (needTick)
         {
             if (coeffCountdown <= 0 || !coeffValid)
@@ -238,7 +255,10 @@ public:
             // early coefficient tick once the envelope has moved ~0.5 dB
             // from its value at the last tick. This bounds the dynamic
             // tracking error while steady state keeps the long interval.
-            if (env > envAtTick * 1.06f || env < envAtTick * 0.9434f)
+            // Below the floor the ratio test is meaningless (both sides
+            // are near zero), so it only runs above the floor; crossing
+            // the floor upward still triggers via envAtTick < env.
+            if (env > kEnvFloor && (env > envAtTick * 1.06f || env < envAtTick * 0.9434f))
                 coeffCountdown = 0;
         }
         else { env = 0.0f; }
@@ -400,7 +420,7 @@ private:
     {
         if (dynActive)
         {
-            const float envDb = 20.0f * std::log10(std::max(1e-6f, env));
+            const float envDb = 20.0f * std::log10(std::max(kEnvFloor, env));
             const float overDb = std::max(0.0f, envDb - dynThresh);
             curDynMod = dynRange * std::min(1.0f, overDb / 12.0f);
         }
@@ -427,10 +447,21 @@ private:
             tickCacheValid = true;
         }
         computeMainCoeffs(effGain, qv, type, slope, tgtC);
-        if (dynActive && (isMoving || !detValid))
+        if (dynActive && (isMoving || !detValid || fc != detFc || qv != detQv))
         {
             computeDetectorCoeffs(qv, tgtC);
             detValid = true;
+            detFc = fc;
+            detQv = qv;
+            // Snap the detector coefficients straight into curC: the
+            // tick below copies tgtC.det back from curC, so a ramped
+            // detector would lose the recomputed values before the
+            // ramp finished. Snapping is safe here because these
+            // coefficients drive the envelope detector, not the audio
+            // path (the audio gain change still ramps via the main
+            // coefficients).
+            curC.detA1 = tgtC.detA1; curC.detA2 = tgtC.detA2;
+            curC.detA3 = tgtC.detA3; curC.detK = tgtC.detK;
         }
         if (scDirty)
         {
@@ -590,10 +621,15 @@ private:
     // cross-thread access is not a data race.
     std::atomic<float> dynGainDb { 0.0f };
     CoeffSet curC, tgtC, stepC = zeroCoeffs();
+    // Envelope floor (-120 dB): below it the dynamic gain is 0 and
+    // dynamic coefficient ticks idle.
+    static constexpr float kEnvFloor = 1.0e-6f;
     int coeffInterval = 12, coeffCountdown = 0, rampRemaining = 0, samplesSinceTick = 0;
     bool rampActive = false, snapCoeffs = true, finalTickPending = false, scDirty = true;
     float curDynMod = 0.0f, envAtTick = 0.0f;
     float tickG0 = 0.0f, tickDecramp = 1.0f, lastTickFc = -1.0f, lastTickQv = -1.0f;
+    // Frequency/Q the detector coefficients were computed at.
+    float detFc = -1.0f, detQv = -1.0f;
     bool tickCacheValid = false;
     float scHpA1 = 0, scLpA1 = 0, scHpZ1 = 0, scLpZ1 = 0;
     std::array<float, 4> ic1L{}, ic2L{}, ic1R{}, ic2R{};

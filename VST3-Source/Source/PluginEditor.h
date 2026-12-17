@@ -125,6 +125,7 @@ public:
 private:
     void timerCallback() override;
     void selectBand(int b);
+    void syncSelectedBand();
     void rebindBandAttachments();
     void updateControlStates();
     void showModeMenu(juce::Component* target);

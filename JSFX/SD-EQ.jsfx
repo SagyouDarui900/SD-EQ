@@ -688,6 +688,10 @@ cache_block_params();
 @sample
 s_L = (abs(spl0) < 1000000.0) ? spl0 : 0.0;
 s_R = (abs(spl1) < 1000000.0) ? spl1 : 0.0;
+// Sanitized input, kept for the solo path and the pre spectrum ring:
+// s_L/s_R are overwritten by processing, and the raw spl0/spl1 must
+// not reach solo_apply or the ring (a NaN would pass straight through).
+in_L = s_L; in_R = s_R;
 sc_L = (abs(spl2) < 1000000.0) ? spl2 : 0.0;
 sc_R = (abs(spl3) < 1000000.0) ? spl3 : 0.0;
 in_M_sq = 0.25 * (s_L + s_R) * (s_L + s_R);
@@ -851,7 +855,7 @@ g_bypassed ? (
       solo_last_fc = s_fc; solo_last_q = s_q; solo_last_ty = s_ty_solo; solo_last_slp = s_slp;
       solo_last_nst = solo_num_st; solo_last_1p = solo_is_1p;
     );
-    s_inL = spl0; s_inR = spl1;
+    s_inL = in_L; s_inR = in_R;
     s_st == 0 ? ( s_L = solo_apply(s_inL, 0, 0); s_R = solo_apply(s_inR, 2, 1); ) :
     s_st == 1 ? ( sm = solo_apply(0.5*(s_inL+s_inR), 0, 0); s_L = sm; s_R = sm; ) :
     s_st == 2 ? ( ss = solo_apply(0.5*(s_inL-s_inR), 2, 1); s_L = ss; s_R = -ss; ) :
@@ -864,7 +868,7 @@ g_bypassed ? (
 // (about +12 dBFS). The bypassed pass-through signal is not clamped.
 !g_bypassed ? ( s_L = max(-4.0, min(4.0, s_L)); s_R = max(-4.0, min(4.0, s_R)); );
 
-SPEC_PRE_RING[spec_wptr]  = 0.5 * (spl0 + spl1);
+SPEC_PRE_RING[spec_wptr]  = 0.5 * (in_L + in_R);
 SPEC_POST_RING[spec_wptr] = 0.5 * (s_L + s_R);
 spec_wptr = (spec_wptr + 1) & (FFT_SIZE - 1);
 spl0 = s_L; spl1 = s_R;

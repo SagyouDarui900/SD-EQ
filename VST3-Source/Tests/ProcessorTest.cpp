@@ -218,7 +218,43 @@ int main()
                                           : "EQ path recovers finite output after NaN input");
     }
 
-    // 7. CPU smoke measurement: 24 bands in several configurations,
+    // 7. Character stays continuous across solo and bypass: solo on
+    //    for 1 s, then off, then host-bypassed for 1 s, then back. The
+    //    output after each return must settle to the continuous
+    //    reference (same signal, never interrupted) within 1%.
+    {
+        auto fn = [](int64_t n) {
+            return 0.2f + 0.5f * std::sin(6.28318530718f * 100.0f * static_cast<float>(n) / 48000.0f);
+        };
+        Rig ref;
+        setParam(ref.proc, "char_mode", 2.0f);
+        const auto refOut = ref.runBlocks(300, fn);
+        Rig rig;
+        setParam(rig.proc, "char_mode", 2.0f);
+        (void) rig.runBlocks(50, fn);
+        setParam(rig.proc, "band_solo", 1.0f);
+        (void) rig.runBlocks(48, fn); // 1 s solo (Character history keeps recording)
+        setParam(rig.proc, "band_solo", 0.0f);
+        const auto afterSolo = rig.runBlocks(50, fn);
+        (void) rig.runBlocks(48, fn, true); // 1 s host bypass
+        const auto afterBypass = rig.runBlocks(50, fn);
+        auto settledDiff = [](const std::vector<float>& a, const std::vector<float>& b, size_t aFrom, size_t bFrom) {
+            float d = 0.0f;
+            for (size_t i = 0; aFrom + i < a.size() && bFrom + i < b.size(); ++i)
+                d = std::max(d, std::abs(a[aFrom + i] - b[bFrom + i]));
+            return d;
+        };
+        // afterSolo starts at rig block 98, afterBypass at block 196;
+        // compare from 100 ms in (prime + crossfade finished).
+        const float dSolo = settledDiff(afterSolo, refOut, 4800, 98 * 512 + 4800);
+        const float dBypass = settledDiff(afterBypass, refOut, 4800, 196 * 512 + 4800);
+        std::printf("  char continuity: after solo maxDiff=%.5f after bypass maxDiff=%.5f\n",
+                    static_cast<double>(dSolo), static_cast<double>(dBypass));
+        check(dSolo < 0.01f, "Character output settles after solo release");
+        check(dBypass < 0.01f, "Character output settles after bypass release");
+    }
+
+    // 8. CPU smoke measurement: 24 bands in several configurations,
     //    512-sample blocks. Printed for the before/after report; the
     //    bound is loose (shared CI/VM CPUs vary).
     {
@@ -259,7 +295,7 @@ int main()
         check(fullUs < 16000.0, "worst-case block CPU within realtime budget (contention allowance)");
     }
 
-    // 8. Block-size and sample-rate extremes stay finite.
+    // 9. Block-size and sample-rate extremes stay finite.
     {
         bool ok = true;
         for (double testSr : { 44100.0, 192000.0 })
