@@ -5,6 +5,7 @@
 #include "../Source/dsp/CharacterStage.h"
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <functional>
 #include <limits>
 #include <vector>
@@ -432,18 +433,18 @@ int main()
         // the settled output match a continuously-running stage, and the
         // switch itself must stay click-free.
         {
-            CharacterStage ref; ref.prepare(sr); ref.setMode(2);
-            CharacterStage sw; sw.prepare(sr); sw.setMode(0);
+            auto ref = std::make_unique<CharacterStage>(); ref->prepare(sr); ref->setMode(2);
+            auto sw = std::make_unique<CharacterStage>(); sw->prepare(sr); sw->setMode(0);
             const int N = 48000, switchAt = 24000;
             float maxDiff = 0.0f, maxDelta = 0.0f, prev = 0.0f;
             for (int n = 0; n < N; ++n)
             {
-                if (n == switchAt) sw.setMode(2);
+                if (n == switchAt) sw->setMode(2);
                 const float x = 0.6f * std::sin(6.28318530718f * 440.0f * static_cast<float>(n) / static_cast<float>(sr))
                               + 0.2f * std::sin(6.28318530718f * 3000.0f * static_cast<float>(n) / static_cast<float>(sr));
                 float lr = x, rr = x, ls = x, rs = x;
-                ref.process(lr, rr);
-                sw.process(ls, rs);
+                ref->process(lr, rr);
+                sw->process(ls, rs);
                 if (n >= switchAt + 4800) maxDiff = std::max(maxDiff, std::abs(lr - ls));
                 if (n >= switchAt && n < switchAt + 960) maxDelta = std::max(maxDelta, std::abs(ls - prev));
                 prev = ls;
@@ -469,17 +470,17 @@ int main()
             };
             for (const auto& c : cases)
             {
-                CharacterStage ref; ref.prepare(sr); ref.setMode(mode);
-                CharacterStage sw; sw.prepare(sr); sw.setMode(0);
+                auto ref = std::make_unique<CharacterStage>(); ref->prepare(sr); ref->setMode(mode);
+                auto sw = std::make_unique<CharacterStage>(); sw->prepare(sr); sw->setMode(0);
                 const int N = 48000, switchAt = 24000;
                 float maxDiff = 0.0f;
                 for (int n = 0; n < N; ++n)
                 {
-                    if (n == switchAt) sw.setMode(mode);
+                    if (n == switchAt) sw->setMode(mode);
                     const float x = c.fn(n);
                     float lr = x, rr = x, ls = x, rs = x;
-                    ref.process(lr, rr);
-                    sw.process(ls, rs);
+                    ref->process(lr, rr);
+                    sw->process(ls, rs);
                     if (n >= switchAt + 1200 && n < switchAt + 4800)
                         maxDiff = std::max(maxDiff, std::abs(lr - ls));
                 }
@@ -491,17 +492,17 @@ int main()
         // binding limit (16000 steps = 83 ms, about 2.6 time constants).
         {
             const double sr192 = 192000.0;
-            CharacterStage ref; ref.prepare(sr192); ref.setMode(2);
-            CharacterStage sw; sw.prepare(sr192); sw.setMode(0);
+            auto ref = std::make_unique<CharacterStage>(); ref->prepare(sr192); ref->setMode(2);
+            auto sw = std::make_unique<CharacterStage>(); sw->prepare(sr192); sw->setMode(0);
             const int N = 192000, switchAt = 96000;
             float maxDiff = 0.0f;
             for (int n = 0; n < N; ++n)
             {
-                if (n == switchAt) sw.setMode(2);
+                if (n == switchAt) sw->setMode(2);
                 const float x = 0.2f + 0.5f * std::sin(6.28318530718f * 100.0f * static_cast<float>(n) / static_cast<float>(sr192));
                 float lr = x, rr = x, ls = x, rs = x;
-                ref.process(lr, rr);
-                sw.process(ls, rs);
+                ref->process(lr, rr);
+                sw->process(ls, rs);
                 if (n >= switchAt + 4800 && n < switchAt + 19200)
                     maxDiff = std::max(maxDiff, std::abs(lr - ls));
             }
@@ -512,21 +513,21 @@ int main()
         // within a few milliseconds) stays finite and settles to the
         // continuous-running output.
         {
-            CharacterStage ref; ref.prepare(sr); ref.setMode(2);
-            CharacterStage sw; sw.prepare(sr); sw.setMode(0);
+            auto ref = std::make_unique<CharacterStage>(); ref->prepare(sr); ref->setMode(2);
+            auto sw = std::make_unique<CharacterStage>(); sw->prepare(sr); sw->setMode(0);
             const int N = 48000;
             float maxDiff = 0.0f;
             bool finite = true;
             for (int n = 0; n < N; ++n)
             {
-                if (n == 24000) sw.setMode(2);
-                if (n == 24100) sw.setMode(0);
-                if (n == 24200) sw.setMode(1);
-                if (n == 24300) sw.setMode(2);
+                if (n == 24000) sw->setMode(2);
+                if (n == 24100) sw->setMode(0);
+                if (n == 24200) sw->setMode(1);
+                if (n == 24300) sw->setMode(2);
                 const float x = 0.2f + 0.5f * std::sin(6.28318530718f * 100.0f * static_cast<float>(n) / 48000.0f);
                 float lr = x, rr = x, ls = x, rs = x;
-                ref.process(lr, rr);
-                sw.process(ls, rs);
+                ref->process(lr, rr);
+                sw->process(ls, rs);
                 finite = finite && std::isfinite(ls) && std::isfinite(rs);
                 if (n >= 28800)
                     maxDiff = std::max(maxDiff, std::abs(lr - ls));
@@ -536,14 +537,14 @@ int main()
         }
         // DC offset after settling stays near zero in mode 2.
         {
-            CharacterStage cs; cs.prepare(sr); cs.setMode(2);
+            auto cs = std::make_unique<CharacterStage>(); cs->prepare(sr); cs->setMode(2);
             double sum = 0.0;
             const int N = 48000;
             for (int n = 0; n < N; ++n)
             {
                 float l = 0.6f * std::sin(6.28318530718f * 440.0f * static_cast<float>(n) / static_cast<float>(sr));
                 float r = l;
-                cs.process(l, r);
+                cs->process(l, r);
                 if (n >= N - 24000) sum += l;
             }
             check(std::abs(sum / 24000.0) < 0.002, "charMode 2 DC offset removed by blocker");
