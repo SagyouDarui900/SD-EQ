@@ -4,11 +4,11 @@
 
 SD-EQ は、REAPER 用 JSFX と VST3 の両方で動作するパラメトリック・ダイナミックイコライザーです。バンドは必要に応じて追加します。初期バンド数は 6、JSFX は最大 20 バンド、VST3 は最大 24 バンドです。
 
-- フォーマット: JSFX、VST3
-- 対応 OS: Windows（VST3 のビルドと配布バイナリ）、REAPER が動作する環境（JSFX）
-- フレームワーク: JUCE 8（VST3）、C++20
-- バージョン: 1.1.13
-- ライセンス: 本体コードは MIT ライセンス。JUCE 8 でビルドした VST3 バイナリは GNU General Public License v3 で配布します。
+- **フォーマット**: JSFX、VST3
+- **対応 OS**: Windows（VST3 のビルドと配布バイナリ）、REAPER が動作する環境（JSFX）
+- **フレームワーク**: JUCE 8（VST3）、C++20
+- **バージョン**: 1.1.13
+- **ライセンス**: 本体コードは MIT ライセンスです。JUCE 8 でビルドした VST3 バイナリは GNU General Public License v3 で配布します。
 
 ## 主な機能
 
@@ -24,19 +24,6 @@ SD-EQ は、REAPER 用 JSFX と VST3 の両方で動作するパラメトリッ�
 - **グローバル制御**: Output Gain、Gain Scale、Auto Gain、Bypass、Character Mode（VST3 では `CLN` / `SBT` / `WRM`）、A/B 比較（VST3）、13 個のファクトリープリセット。
 - **Auto Gain**: 80 Hz から 10 kHz までの対数間隔 24 点で評価します。HP/LP バンドは評価から除外します。補償は ±12 dB に制限します。静的なゲインだけを評価し、ダイナミック EQ によるゲイン変化は含みません。
 - **UI**: Audiowide と Share Tech Mono のフォントを使います。配色は Light / Orange 固定パレットです。テーマ切替はありません。
-
-## JSFX 版と VST3 版の違い
-
-| 項目 | JSFX 版 | VST3 版 |
-| :--- | :--- | :--- |
-| 最大バンド数 | 20 | 24 |
-| HPF / LPF のスロープ | 6 / 12 / 24 / 48 dB/oct | 6 / 12 / 18 / 24 / 36 / 48 dB/oct |
-| サイドチェイン・プリフィルタ | なし | `Full`、`Sub <120Hz`、`Low <250Hz`、`Mid 250Hz-4k`、`High >4kHz`、`De-Ess >6kHz` |
-| Character Mode | なし | `CLN` / `SBT` / `WRM` |
-| A/B 比較 | なし | あり |
-| レイテンシ | 0 サンプル | 固定 32 サンプル |
-| ファクトリープリセット | `.rpl` ライブラリを読み込む | 内蔵プログラム（エディタのプリセット欄で選択） |
-| パラメータ数 | 246 スライダー | 319 パラメータ |
 
 ## 用語説明
 
@@ -91,33 +78,33 @@ ZIP 版（手動配置）:
 
 ### バンドパラメータ（各バンド共通）
 
-| パラメータ ID | 表示名 | 範囲・選択肢 | 初期値 | 説明 |
+| パラメータ ID | 表示名 | 範囲 / 選択肢 | 初期値 | 説明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `bN_freq` | Band N Freq | 20〜20000 Hz | バンド 1〜12: 30、60、120、250、500、1000、2000、3500、5000、8000、12000、16000 Hz。バンド 13〜24: 1000 Hz | バンドの中心周波数 |
-| `bN_gain` | Band N Gain | ±18.0 dB | 0.0 dB | バンドのゲイン |
-| `bN_q` | Band N Q | 0.20〜12.0 | 0.71 | バンドの Q（帯域幅の逆数に相当する値） |
-| `bN_type` | Band N Type | 0=BELL、1=LSHF、2=HSHF、3=HPF、4=LPF、5=NTCH、6=BPF、7=APF | バンド 1: LSHF、バンド 12: HSHF、それ以外: BELL | フィルタタイプ |
-| `bN_stereo` | Band N Stereo | 0=Stereo、1=Mid、2=Side、3=Left、4=Right | Stereo | バンドの処理対象チャンネル |
-| `bN_active` | Band N Active | オン / オフ | バンド 1〜6: オン、バンド 7〜12: オフ、バンド 13〜24: オン | バンドの有効 / 無効 |
-| `bN_slope` | Band N Slope | VST3: 0=6、1=12、2=24、3=48、4=18、5=36 dB/oct。JSFX: 0=6、1=12、2=24、3=48 dB/oct | 12 dB/oct | HPF / LPF のスロープ。BELL、Shelf、Notch、BPF、APF では使いません |
-| `bN_dyn_rng` | Band N Dyn Range | ±18.0 dB | 0.0 dB | ダイナミック EQ のゲイン変化量の上限 |
-| `bN_dyn_thr` | Band N Dyn Thresh | −48.0〜0.0 dB | −18.0 dB | ダイナミック EQ が動作するしきい値 |
-| `bN_dyn_atk` | Band N Dyn Attack | 1.0〜100.0 ms | 10.0 ms | ダイナミック EQ のアタック時間 |
-| `bN_dyn_rel` | Band N Dyn Release | 10.0〜1000.0 ms | 80.0 ms | ダイナミック EQ のリリース時間 |
-| `bN_ext_sc` | Band N Ext SC | オフ=内部、オン=外部（チャンネル 3/4） | オフ | ダイナミック EQ の検出信号の選択 |
-| `bN_sc_flt` | Band N SC Filter | 0=Full、1=Sub <120Hz、2=Low <250Hz、3=Mid 250Hz-4k、4=High >4kHz、5=De-Ess >6kHz | Full | サイドチェイン検出信号のプリフィルタ（VST3 のみ） |
+| `bN_freq` | Band N Freq | `20 〜 20000 Hz` | バンド 1〜12: 30、60、120、250、500、1000、2000、3500、5000、8000、12000、16000 Hz。バンド 13〜24: 1000 Hz | バンドの中心周波数 |
+| `bN_gain` | Band N Gain | `±18.0 dB` | `0.0 dB` | バンドのゲイン |
+| `bN_q` | Band N Q | `0.20 〜 12.0` | `0.71` | バンドの Q（帯域幅の逆数に相当する値） |
+| `bN_type` | Band N Type | `0=BELL、1=LSHF、2=HSHF、3=HPF、4=LPF、5=NTCH、6=BPF、7=APF` | バンド 1: LSHF、バンド 12: HSHF、それ以外: BELL | フィルタタイプ |
+| `bN_stereo` | Band N Stereo | `0=Stereo、1=Mid、2=Side、3=Left、4=Right` | `Stereo` | バンドの処理対象チャンネル |
+| `bN_active` | Band N Active | `オン` / `オフ` | バンド 1〜6: オン、バンド 7〜12: オフ、バンド 13〜24: オン | バンドの有効 / 無効 |
+| `bN_slope` | Band N Slope | VST3: `0=6、1=12、2=24、3=48、4=18、5=36 dB/oct`。JSFX: `0=6、1=12、2=24、3=48 dB/oct` | `12 dB/oct` | HPF / LPF のスロープ。BELL、Shelf、Notch、BPF、APF では使いません |
+| `bN_dyn_rng` | Band N Dyn Range | `±18.0 dB` | `0.0 dB` | ダイナミック EQ のゲイン変化量の上限 |
+| `bN_dyn_thr` | Band N Dyn Thresh | `-48.0 〜 0.0 dB` | `-18.0 dB` | ダイナミック EQ が動作するしきい値 |
+| `bN_dyn_atk` | Band N Dyn Attack | `1.0 〜 100.0 ms` | `10.0 ms` | ダイナミック EQ のアタック時間 |
+| `bN_dyn_rel` | Band N Dyn Release | `10.0 〜 1000.0 ms` | `80.0 ms` | ダイナミック EQ のリリース時間 |
+| `bN_ext_sc` | Band N Ext SC | `オフ` = 内部、`オン` = 外部（チャンネル 3/4） | `オフ` | ダイナミック EQ の検出信号の選択 |
+| `bN_sc_flt` | Band N SC Filter | `0=Full、1=Sub <120Hz、2=Low <250Hz、3=Mid 250Hz-4k、4=High >4kHz、5=De-Ess >6kHz` | `Full` | サイドチェイン検出信号のプリフィルタ（VST3 のみ） |
 
 ### グローバルパラメータ
 
-| パラメータ ID | 表示名 | 範囲・選択肢 | 初期値 | 説明 |
+| パラメータ ID | 表示名 | 範囲 / 選択肢 | 初期値 | 説明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `out_gain` | Output Gain | ±24.0 dB | 0.0 dB | 出力ゲイン |
-| `scale` | Gain Scale | 50〜200 % | 100 % | 全バンドのゲインにかける倍率 |
-| `bypass` | Bypass | オン / オフ | オフ | プラグイン全体のバイパス |
-| `band_solo` | Band Solo | オン / オフ | オフ | 選択中バンドだけを聴くソロ |
-| `auto_gain` | Auto Gain | オン / オフ | オフ | EQ による音量変化の自動補償 |
-| `char_mode` | Character Mode | 0=CLN、1=SBT、2=WRM | CLN | 音色のキャラクターモード（VST3 のみ） |
-| `num_bands` | Number of Bands | 1〜24（JSFX は 1〜20） | 6 | 処理するバンド数 |
+| `out_gain` | Output Gain | `±24.0 dB` | `0.0 dB` | 出力ゲイン |
+| `scale` | Gain Scale | `50 〜 200 %` | `100 %` | 全バンドのゲインにかける倍率 |
+| `bypass` | Bypass | `オン` / `オフ` | `オフ` | プラグイン全体のバイパス |
+| `band_solo` | Band Solo | `オン` / `オフ` | `オフ` | 選択中バンドだけを聴くソロ |
+| `auto_gain` | Auto Gain | `オン` / `オフ` | `オフ` | EQ による音量変化の自動補償 |
+| `char_mode` | Character Mode | `0=CLN、1=SBT、2=WRM` | `CLN` | 音色のキャラクターモード（VST3 のみ） |
+| `num_bands` | Number of Bands | `1 〜 24`（JSFX は `1 〜 20`） | `6` | 処理するバンド数 |
 
 ## プリセット一覧
 
@@ -143,13 +130,13 @@ ZIP 版（手動配置）:
 
 ### VST3 のビルド（Windows / Visual Studio 2022）
 
-必要なもの：
+必要環境:
 
 - CMake 3.22 以降
 - Visual Studio 2022（C++ デスクトップ開発ワークロードを含むもの）または Build Tools for Visual Studio 2022
 - Git（JUCE 8 の取得に使います）
 
-手順：
+手順:
 
 ```powershell
 cd VST3-Source
@@ -168,7 +155,22 @@ cmake --build build --config Release -- /nr:false /m:1
 
 DSP（`SVFEQEngine.h`）の単体テストがあります。CMake の設定時に `-DSD_EQ_BUILD_TESTS=ON` を付けると `SD_EQ_DspTest` ターゲットを作り、`ctest` で実行できます。Dynamic EQ の Dyn Range を 0 に戻した際の係数の復帰、6〜48 dB/oct スロープの周波数特性、Auto Gain の算出に使う評価値を確認します。
 
-## ディレクトリ構成
+## 仕様上の補足
+
+### JSFX 版と VST3 版の違い
+
+| 項目 | JSFX 版 | VST3 版 |
+| :--- | :--- | :--- |
+| 最大バンド数 | 20 | 24 |
+| HPF / LPF のスロープ | 6 / 12 / 24 / 48 dB/oct | 6 / 12 / 18 / 24 / 36 / 48 dB/oct |
+| サイドチェイン・プリフィルタ | なし | `Full`、`Sub <120Hz`、`Low <250Hz`、`Mid 250Hz-4k`、`High >4kHz`、`De-Ess >6kHz` |
+| Character Mode | なし | `CLN` / `SBT` / `WRM` |
+| A/B 比較 | なし | あり |
+| レイテンシ | 0 サンプル | 固定 32 サンプル |
+| ファクトリープリセット | `.rpl` ライブラリを読み込む | 内蔵プログラム（エディタのプリセット欄で選択） |
+| パラメータ数 | 246 スライダー | 319 パラメータ |
+
+### ディレクトリ構成
 
 ```text
 SD-EQ/
@@ -191,9 +193,14 @@ SD-EQ/
 └── README.en.md            # 英語版 README
 ```
 
+## 注意事項
+
+- 本プラグインは生成 AI のサポートを受けて作成されました。個別の環境依存の不具合や機能追加要望には対応できない場合があります。不具合修正等のプルリクエストは受け付けています。
+- 本ソフトウェアの使用によって生じた損害や障害について、作成者は責任を負いません。
+
 ## ライセンス
 
-- **本体コード**: [MIT License](LICENSE) です。
+- **本体コード**: [MIT License](LICENSE)（Copyright (c) 2026 🈂️行）です。
 - **VST3 バイナリ**: JUCE 8 でビルドした VST3 バイナリは、[GNU General Public License v3](LICENSE-GPLv3.txt) の条件で配布します。ソースコードは https://github.com/SagyouDarui900/SD-EQ で公開しています。
 - **添付フォント**: `Audiowide` と `Share Tech Mono` は、**SIL Open Font License 1.1** の条件で配布します（`VST3-Source/Resources/Fonts/` 内の `Audiowide-OFL.txt`、`ShareTechMono-OFL.txt` を参照）。
 - **JUCE 8**（VST3 のビルドに別途必要）: JUCE のライセンス条件に従います。

@@ -4,11 +4,11 @@
 
 SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a VST3. Bands are added as needed. The initial band count is 6, with up to 20 bands in JSFX and up to 24 bands in VST3.
 
-- Format: JSFX, VST3
-- Supported OS: Windows (VST3 build and distributed binary), any environment where REAPER runs (JSFX)
-- Framework: JUCE 8 (VST3), C++20
-- Version: 1.1.13
-- License: Source code under the MIT License. The VST3 binary built with JUCE 8 is distributed under the GNU General Public License v3.
+- **Format**: JSFX, VST3
+- **Supported OS**: Windows (VST3 build and distributed binary), any environment where REAPER runs (JSFX)
+- **Framework**: JUCE 8 (VST3), C++20
+- **Version**: 1.1.13
+- **License**: Source code under the MIT License. The VST3 binary built with JUCE 8 is distributed under the GNU General Public License v3.
 
 ## Features
 
@@ -24,19 +24,6 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 - **Global controls**: Output Gain, Gain Scale, Auto Gain, Bypass, Character Mode (`CLN` / `SBT` / `WRM` in VST3), A/B Compare (VST3), and 13 factory presets.
 - **Auto Gain**: Evaluates 24 logarithmically spaced points from 80 Hz to 10 kHz. HP/LP bands are excluded from the evaluation. Compensation is limited to ±12 dB. Only static gain is evaluated; gain changes from dynamic EQ are not included.
 - **UI**: Uses the Audiowide and Share Tech Mono fonts. Colors use a fixed Light / Orange palette. There is no theme switch.
-
-## JSFX and VST3 differences
-
-| Item | JSFX | VST3 |
-| :--- | :--- | :--- |
-| Maximum bands | 20 | 24 |
-| HPF / LPF slopes | 6 / 12 / 24 / 48 dB/oct | 6 / 12 / 18 / 24 / 36 / 48 dB/oct |
-| Sidechain pre-filter | No | `Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz` |
-| Character Mode | No | `CLN` / `SBT` / `WRM` |
-| A/B compare | No | Yes |
-| Latency | 0 samples | Fixed 32 samples |
-| Factory presets | Import the `.rpl` library | Built-in programs (select in the editor preset box) |
-| Parameter count | 246 sliders | 319 parameters |
 
 ## Glossary
 
@@ -87,37 +74,37 @@ ZIP (manual placement):
 
 ## Parameters
 
-In parameter IDs, `bN` is the band number (1-24 in VST3, 1-20 in JSFX). `type`, `stereo`, and `slope` options are specified by number.
+In parameter IDs, `bN` is the band number (`1 〜 24` in VST3, `1 〜 20` in JSFX). `type`, `stereo`, and `slope` options are specified by number.
 
 ### Per-band parameters (same for each band)
 
 | Parameter ID | Display name | Range / options | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `bN_freq` | Band N Freq | 20-20000 Hz | Bands 1-12: 30, 60, 120, 250, 500, 1000, 2000, 3500, 5000, 8000, 12000, 16000 Hz. Bands 13-24: 1000 Hz | Band center frequency |
-| `bN_gain` | Band N Gain | ±18.0 dB | 0.0 dB | Band gain |
-| `bN_q` | Band N Q | 0.20-12.0 | 0.71 | Band Q (the reciprocal of bandwidth) |
-| `bN_type` | Band N Type | 0=BELL, 1=LSHF, 2=HSHF, 3=HPF, 4=LPF, 5=NTCH, 6=BPF, 7=APF | Band 1: LSHF, band 12: HSHF, others: BELL | Filter type |
-| `bN_stereo` | Band N Stereo | 0=Stereo, 1=Mid, 2=Side, 3=Left, 4=Right | Stereo | Channels the band processes |
-| `bN_active` | Band N Active | On / off | Bands 1-6: on, bands 7-12: off, bands 13-24: on | Band enabled / disabled |
-| `bN_slope` | Band N Slope | VST3: 0=6, 1=12, 2=24, 3=48, 4=18, 5=36 dB/oct. JSFX: 0=6, 1=12, 2=24, 3=48 dB/oct | 12 dB/oct | HPF / LPF slope. Not used for Bell, Shelf, Notch, BPF, or APF |
-| `bN_dyn_rng` | Band N Dyn Range | ±18.0 dB | 0.0 dB | Maximum gain change of dynamic EQ |
-| `bN_dyn_thr` | Band N Dyn Thresh | -48.0-0.0 dB | -18.0 dB | Threshold at which dynamic EQ starts |
-| `bN_dyn_atk` | Band N Dyn Attack | 1.0-100.0 ms | 10.0 ms | Dynamic EQ attack time |
-| `bN_dyn_rel` | Band N Dyn Release | 10.0-1000.0 ms | 80.0 ms | Dynamic EQ release time |
-| `bN_ext_sc` | Band N Ext SC | Off=internal, on=external (channels 3/4) | Off | Detection signal for dynamic EQ |
-| `bN_sc_flt` | Band N SC Filter | 0=Full, 1=Sub <120Hz, 2=Low <250Hz, 3=Mid 250Hz-4k, 4=High >4kHz, 5=De-Ess >6kHz | Full | Pre-filter for the sidechain detection signal (VST3 only) |
+| `bN_freq` | Band N Freq | `20 〜 20000 Hz` | Bands 1-12: 30, 60, 120, 250, 500, 1000, 2000, 3500, 5000, 8000, 12000, 16000 Hz. Bands 13-24: 1000 Hz | Band center frequency |
+| `bN_gain` | Band N Gain | `±18.0 dB` | `0.0 dB` | Band gain |
+| `bN_q` | Band N Q | `0.20 〜 12.0` | `0.71` | Band Q (the reciprocal of bandwidth) |
+| `bN_type` | Band N Type | `0=BELL, 1=LSHF, 2=HSHF, 3=HPF, 4=LPF, 5=NTCH, 6=BPF, 7=APF` | Band 1: LSHF, band 12: HSHF, others: BELL | Filter type |
+| `bN_stereo` | Band N Stereo | `0=Stereo, 1=Mid, 2=Side, 3=Left, 4=Right` | `Stereo` | Channels the band processes |
+| `bN_active` | Band N Active | `On` / `Off` | Bands 1-6: on, bands 7-12: off, bands 13-24: on | Band enabled / disabled |
+| `bN_slope` | Band N Slope | VST3: `0=6, 1=12, 2=24, 3=48, 4=18, 5=36 dB/oct`. JSFX: `0=6, 1=12, 2=24, 3=48 dB/oct` | `12 dB/oct` | HPF / LPF slope. Not used for Bell, Shelf, Notch, BPF, or APF |
+| `bN_dyn_rng` | Band N Dyn Range | `±18.0 dB` | `0.0 dB` | Maximum gain change of dynamic EQ |
+| `bN_dyn_thr` | Band N Dyn Thresh | `-48.0 〜 0.0 dB` | `-18.0 dB` | Threshold at which dynamic EQ starts |
+| `bN_dyn_atk` | Band N Dyn Attack | `1.0 〜 100.0 ms` | `10.0 ms` | Dynamic EQ attack time |
+| `bN_dyn_rel` | Band N Dyn Release | `10.0 〜 1000.0 ms` | `80.0 ms` | Dynamic EQ release time |
+| `bN_ext_sc` | Band N Ext SC | `Off` = internal, `On` = external (channels 3/4) | `Off` | Detection signal for dynamic EQ |
+| `bN_sc_flt` | Band N SC Filter | `0=Full, 1=Sub <120Hz, 2=Low <250Hz, 3=Mid 250Hz-4k, 4=High >4kHz, 5=De-Ess >6kHz` | `Full` | Pre-filter for the sidechain detection signal (VST3 only) |
 
 ### Global parameters
 
 | Parameter ID | Display name | Range / options | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `out_gain` | Output Gain | ±24.0 dB | 0.0 dB | Output gain |
-| `scale` | Gain Scale | 50-200 % | 100 % | Multiplier applied to all band gains |
-| `bypass` | Bypass | On / off | Off | Bypass for the whole plugin |
-| `band_solo` | Band Solo | On / off | Off | Solo that plays only the selected band |
-| `auto_gain` | Auto Gain | On / off | Off | Automatic compensation for EQ volume changes |
-| `char_mode` | Character Mode | 0=CLN, 1=SBT, 2=WRM | CLN | Character mode for tone (VST3 only) |
-| `num_bands` | Number of Bands | 1-24 (1-20 in JSFX) | 6 | Number of bands processed |
+| `out_gain` | Output Gain | `±24.0 dB` | `0.0 dB` | Output gain |
+| `scale` | Gain Scale | `50 〜 200 %` | `100 %` | Multiplier applied to all band gains |
+| `bypass` | Bypass | `On` / `Off` | `Off` | Bypass for the whole plugin |
+| `band_solo` | Band Solo | `On` / `Off` | `Off` | Solo that plays only the selected band |
+| `auto_gain` | Auto Gain | `On` / `Off` | `Off` | Automatic compensation for EQ volume changes |
+| `char_mode` | Character Mode | `0=CLN, 1=SBT, 2=WRM` | `CLN` | Character mode for tone (VST3 only) |
+| `num_bands` | Number of Bands | `1 〜 24` (`1 〜 20` in JSFX) | `6` | Number of bands processed |
 
 ## Factory Presets
 
@@ -168,7 +155,22 @@ No build is needed. Copy `JSFX/SD-EQ.jsfx` to the REAPER `Effects` folder. See "
 
 There is a unit test for the DSP (`SVFEQEngine.h`). Configure CMake with `-DSD_EQ_BUILD_TESTS=ON` to build the `SD_EQ_DspTest` target and run it with `ctest`. It checks that coefficients return to the static gain when Dynamic EQ Dyn Range goes back to 0, the 6-48 dB/oct slope responses, and the magnitude values Auto Gain is computed from.
 
-## Directory Structure
+## Notes on Specifications
+
+### JSFX and VST3 differences
+
+| Item | JSFX | VST3 |
+| :--- | :--- | :--- |
+| Maximum bands | 20 | 24 |
+| HPF / LPF slopes | 6 / 12 / 24 / 48 dB/oct | 6 / 12 / 18 / 24 / 36 / 48 dB/oct |
+| Sidechain pre-filter | No | `Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz` |
+| Character Mode | No | `CLN` / `SBT` / `WRM` |
+| A/B compare | No | Yes |
+| Latency | 0 samples | Fixed 32 samples |
+| Factory presets | Import the `.rpl` library | Built-in programs (select in the editor preset box) |
+| Parameter count | 246 sliders | 319 parameters |
+
+### Directory Structure
 
 ```text
 SD-EQ/
@@ -191,9 +193,14 @@ SD-EQ/
 └── README.en.md            # English README
 ```
 
+## Notes
+
+- This plugin was created with the support of generative AI. Support for environment-specific issues and feature requests may not be available. Pull requests for bug fixes are welcome.
+- The author is not responsible for any damage or problems arising from the use of this software.
+
 ## License
 
-- **Source code**: [MIT License](LICENSE).
+- **Source code**: [MIT License](LICENSE) (Copyright (c) 2026 🈂️行).
 - **VST3 binary**: The VST3 binary built with JUCE 8 is distributed under the [GNU General Public License v3](LICENSE-GPLv3.txt). Source code is public at https://github.com/SagyouDarui900/SD-EQ.
 - **Bundled fonts**: `Audiowide` and `Share Tech Mono` are distributed under the **SIL Open Font License 1.1** (see `Audiowide-OFL.txt` and `ShareTechMono-OFL.txt` in `VST3-Source/Resources/Fonts/`).
 - **JUCE 8** (required separately to build VST3): Subject to JUCE's licensing terms.
