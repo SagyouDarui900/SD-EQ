@@ -2,6 +2,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace sd::dsp
 {
@@ -143,7 +144,14 @@ private:
 
     struct Channel
     {
-        std::array<float, kXHistSize> xHist {};
+        // The input history ring is heap-allocated: at 32768 samples it
+        // is 128 KB per channel, so a CharacterStage kept inline would
+        // be about 264 KB and overflow the 1 MB Windows stack wherever
+        // a stage (or a processor embedding one) sits as a stack local
+        // -- the test binaries crashed exactly that way in CI after the
+        // ring grew from 16384. The ring is allocated once at
+        // construction, never on the audio thread.
+        std::unique_ptr<float[]> xHist = std::make_unique<float[]>(kXHistSize);
         std::array<float, kUHistSize> uHist {};
         int xWp = 0;
         int uWp = 0;
@@ -151,7 +159,7 @@ private:
 
         void reset() noexcept
         {
-            xHist.fill(0.0f);
+            std::fill_n(xHist.get(), kXHistSize, 0.0f);
             uHist.fill(0.0f);
             xWp = 0;
             uWp = 0;
