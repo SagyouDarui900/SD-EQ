@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SD_EQ VERSION 1.1.13)
+project(SD_EQ VERSION 1.2.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,7 +12,7 @@ add_subdirectory(JUCE)
 option(SD_EQ_COPY_PLUGIN_AFTER_BUILD "Copy the VST3 to the system VST3 folder after building" ON)
 
 juce_add_plugin(SD_EQ
-    VERSION 1.1.13
+    VERSION 1.2.0
     COMPANY_NAME "SD-Audio"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -20,7 +20,7 @@ juce_add_plugin(SD_EQ
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD ${SD_EQ_COPY_PLUGIN_AFTER_BUILD}
-    PLUGIN_MANUFACTURER_CODE SDsr
+    PLUGIN_MANUFACTURER_CODE SgDr # SD-Audio series code (was SDsr; changed 2026-12-22, see README)
     PLUGIN_CODE SDeq
     FORMATS VST3
     PRODUCT_NAME "SD-EQ"
@@ -74,4 +74,8 @@ if(SD_EQ_BUILD_TESTS)
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
     add_test(NAME SD_EQ_ProcessorTest COMMAND SD_EQ_ProcessorTest)
+    # The ProcessorTest asserts on wall-clock CPU time, which flakes
+    # under a sanitizer: the ASan/UBSan CI job excludes it with
+    # `ctest -LE perf`.
+    set_tests_properties(SD_EQ_ProcessorTest PROPERTIES LABELS perf)
 endif()

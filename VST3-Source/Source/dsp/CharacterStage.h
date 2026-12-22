@@ -34,8 +34,11 @@ public:
         blendStep = 1.0f / std::max(1.0f, 0.010f * static_cast<float>(sampleRate));
         // ~85 ms of replay: about 2.7 DC-blocker time constants, which
         // leaves under 7% of the initial state error. The cap keeps the
-        // replay inside the input history ring (16384 samples).
-        primeSteps = std::clamp(static_cast<int>(std::lround(sampleRate * 0.085)), 512, 16000);
+        // replay inside the input history ring (32768 samples), so the
+        // full 85 ms is covered up to 384 kHz (32640 steps). The old
+        // 16000-step cap covered only 41.7 ms at 384 kHz, about 1.3
+        // time constants, leaving about 27% of the initial error.
+        primeSteps = std::clamp(static_cast<int>(std::lround(sampleRate * 0.085)), 512, kXHistSize - 128);
         reset();
     }
 
@@ -54,6 +57,8 @@ public:
 
     int getMode() const noexcept { return targetMode; }
     static constexpr int getLatencySamples() noexcept { return kLatencySamples; }
+    int getPrimeSteps() const noexcept { return primeSteps; } // replay length used on Character switch-on
+    static constexpr int getHistorySize() noexcept { return kXHistSize; }
 
     // Record input history without running the oversampler (used while
     // soloed or bypassed): the history stays continuous so a later
@@ -133,7 +138,7 @@ private:
     static constexpr int kTaps = 65;          // halfband length at 2x rate (2*M+1, M=32)
     static constexpr int kHalf = kTaps / 2;   // 32
     // Input history must cover the priming replay plus the FIR span.
-    static constexpr int kXHistSize = 16384;
+    static constexpr int kXHistSize = 32768; // power of two: the ring is indexed with & (kXHistSize - 1)
     static constexpr int kUHistSize = 256;
 
     struct Channel

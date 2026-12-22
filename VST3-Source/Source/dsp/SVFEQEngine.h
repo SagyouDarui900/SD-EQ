@@ -266,8 +266,14 @@ public:
         const bool isCut = (type == FilterType::HighPass || type == FilterType::LowPass || type == FilterType::BandPass);
         const bool isHpLp = (type == FilterType::HighPass || type == FilterType::LowPass);
         const bool is1Pole = isHpLp && (slope == FilterSlope::dB6);
-        const bool hasOddPole = isHpLp && (slope == FilterSlope::dB18 || slope == FilterSlope::dB36);
-        const int numStages = isCut ? (slope == FilterSlope::dB48 ? 4 : (slope == FilterSlope::dB24 || slope == FilterSlope::dB36) ? 2 : 1) : 1;
+        // 36 dB/oct HP/LP is three SVF stages (true 6th order, -9.03 dB
+        // at fc and 36 dB/oct asymptotic). Only 18 dB/oct keeps the odd
+        // 1-pole (3rd order: 1 stage + 1 pole). BandPass 36 dB/oct stays
+        // 2 stages, matching the evaluation formula.
+        const bool hasOddPole = isHpLp && (slope == FilterSlope::dB18);
+        const int numStages = isCut ? (slope == FilterSlope::dB48 ? 4
+                                     : (slope == FilterSlope::dB36 && isHpLp) ? 3
+                                     : (slope == FilterSlope::dB24 || slope == FilterSlope::dB36) ? 2 : 1) : 1;
 
         auto applyChannel = [&](float x, std::array<float, 4>& s1, std::array<float, 4>& s2, float& z1p) -> float
         {
@@ -362,7 +368,7 @@ public:
         {
             if (ec.slope == FilterSlope::dB18)      msq *= msq1p;
             else if (ec.slope == FilterSlope::dB24) msq *= msq;
-            else if (ec.slope == FilterSlope::dB36) msq = msq * msq * msq1p;
+            else if (ec.slope == FilterSlope::dB36) msq = msq * msq * msq; // 3 SVF stages: true 6th order, 36 dB/oct
             else if (ec.slope == FilterSlope::dB48) { msq *= msq; msq *= msq; }
         }
         else if (ec.type == FilterType::BandPass)
@@ -508,7 +514,7 @@ private:
     {
         float g = tickG0;
         const bool isHpLp = (ft == FilterType::HighPass || ft == FilterType::LowPass);
-        if (isHpLp && (slp == FilterSlope::dB6 || slp == FilterSlope::dB18 || slp == FilterSlope::dB36))
+        if (isHpLp && (slp == FilterSlope::dB6 || slp == FilterSlope::dB18))
         {
             out.a1_1p = g / (1.0f + g);
             if (slp == FilterSlope::dB6)
@@ -637,9 +643,10 @@ private:
 };
 
 // Band-solo monitor filter: same stage / 1-pole rules as SVFBand
-// (48 dB -> 4 stages, 24/36 dB -> 2 stages, otherwise 1 stage; HP/LP at
-// 6 dB is 1-pole only, 18/36 dB adds one 1-pole stage after the SVF
-// stages; BPF solo never uses 1-pole). Coefficients are ramped over
+// (48 dB -> 4 stages, 36 dB HP/LP -> 3 stages, 24 dB and 36 dB
+// BandPass -> 2 stages, otherwise 1 stage; HP/LP at 6 dB is 1-pole
+// only, 18 dB adds one 1-pole stage after the SVF stages; BPF solo
+// never uses 1-pole). Coefficients are ramped over
 // 5 ms on parameter changes and the integrator state is guarded like
 // SVFBand's, so a non-finite state recovers instead of sticking at NaN.
 class SoloFilter
@@ -672,8 +679,12 @@ public:
 
         const bool isHpLp = (sTy == 3 || sTy == 4);
         const bool newIs1Pole = isHpLp && slope == FilterSlope::dB6;
-        const bool newHasOddPole = isHpLp && (slope == FilterSlope::dB18 || slope == FilterSlope::dB36);
-        const int newNumStages = newIs1Pole ? 0 : (slope == FilterSlope::dB48 ? 4 : (slope == FilterSlope::dB24 || slope == FilterSlope::dB36) ? 2 : 1);
+        const bool newHasOddPole = isHpLp && slope == FilterSlope::dB18;
+        // Same stage rules as SVFBand::processSample: 36 dB/oct is
+        // 3 stages for HP/LP only; BandPass 36 dB/oct stays 2 stages.
+        const int newNumStages = newIs1Pole ? 0 : (slope == FilterSlope::dB48 ? 4
+                                     : (slope == FilterSlope::dB36 && isHpLp) ? 3
+                                     : (slope == FilterSlope::dB24 || slope == FilterSlope::dB36) ? 2 : 1);
 
         const float fc = std::clamp(freqHz, 20.0f, static_cast<float>(sr * 0.45));
         const float w0 = 6.28318530718f * fc / static_cast<float>(sr);

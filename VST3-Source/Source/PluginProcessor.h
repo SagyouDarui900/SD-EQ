@@ -7,7 +7,7 @@ class SDEQProcessor : public juce::AudioProcessor
 {
 public:
     static constexpr int kNumBands = 24; // maximum bands; processed count is num_bands (default 6)
-    static constexpr int kSpecSize = 2048;
+    static constexpr int kSpecSize = 4096; // spectrum ring size = FFT size (4096-point analyser)
     static constexpr int kEnvLen = 64;
     // Constant latency of the Character oversampling stage; reported to
     // the host for every charMode and compensated on the dry/solo paths.
@@ -70,7 +70,14 @@ public:
 
     int getNumBands() const noexcept
     {
-        return numBandsPtr ? std::clamp(static_cast<int>(numBandsPtr->load(std::memory_order_relaxed)), 1, kNumBands) : 6;
+        // A non-finite value (damaged state file) is replaced by the
+        // default 6 instead of relying on the float->int cast of NaN.
+        // The clamp runs before the cast, so a huge finite value is
+        // safe too.
+        if (!numBandsPtr) return 6;
+        const float v = numBandsPtr->load(std::memory_order_relaxed);
+        if (!std::isfinite(v)) return 6;
+        return static_cast<int>(std::clamp(v, 1.0f, static_cast<float>(kNumBands)));
     }
     void addBand();
     void removeBand(int idx);

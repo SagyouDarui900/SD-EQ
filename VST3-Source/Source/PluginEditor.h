@@ -160,6 +160,7 @@ private:
 
     juce::ComboBox presetBox;
     juce::TextButton abBtn { "A" }, charBtn { "CLN" }, preBtn { "PRE" }, frzBtn { "FRZ" }, tiltBtn { "+4.5 dB" };
+    juce::TextButton rangeBtn { "±18" }, keysBtn { "KEYS" };
 
     std::array<juce::TextButton, SDEQProcessor::kNumBands> bandBtns;
     juce::TextButton plusBtn { "+" }, minusBtn { "-" };

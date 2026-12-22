@@ -37,6 +37,52 @@ std::vector<juce::String> bandParamIds(int bandIdx)
     for (const char* s : suf) ids.push_back(p + s);
     return ids;
 }
+
+// A raw parameter value that is NaN or infinite (a host or a damaged
+// state file can deliver one) must never reach the DSP: it would poison
+// every downstream calculation. Replace it with a fixed safe value and
+// clamp to the declared parameter range. Enum values get the same
+// treatment so a cast never produces an out-of-range enum, and a
+// float->int cast of a non-finite or huge value is never relied on
+// (the clamp runs before the cast).
+float finiteOr(float v, float fallback, float lo, float hi) noexcept
+{
+    if (!std::isfinite(v)) return fallback;
+    return std::clamp(v, lo, hi);
+}
+int finiteIntOr(float v, int fallback, int lo, int hi) noexcept
+{
+    if (!std::isfinite(v)) return fallback;
+    return static_cast<int>(std::clamp(v, static_cast<float>(lo), static_cast<float>(hi)));
+}
+
+// Remove non-finite parameter entries from a state tree before
+// replaceState, so JUCE does not adopt a NaN/Inf value into a
+// parameter atomic (a damaged state file or a host can deliver one).
+// A removed entry keeps the parameter at its current value, which is
+// the default in a freshly created instance. Mirrors SD-Voice.
+void sanitizeStateTree(juce::ValueTree& state)
+{
+    for (int i = state.getNumChildren() - 1; i >= 0; --i)
+    {
+        auto child = state.getChild(i);
+        const auto v = child.getProperty("value");
+        if (v.isDouble() || v.isInt() || v.isInt64())
+        {
+            const double d = static_cast<double>(v);
+            if (!std::isfinite(d))
+                state.removeChild(i, nullptr);
+        }
+        else if (v.isString())
+        {
+            const auto s = v.toString().trim().toLowerCase();
+            if (s == "nan" || s == "-nan" || s == "+nan"
+                || s == "inf" || s == "-inf" || s == "+inf"
+                || s == "infinity" || s == "-infinity" || s == "+infinity")
+                state.removeChild(i, nullptr);
+        }
+    }
+}
 } // namespace
 
 SDEQProcessor::SDEQProcessor()
@@ -168,7 +214,7 @@ void SDEQProcessor::prepareToPlay(double sampleRate, int)
     // charMode; dry and solo paths are delayed by the same amount.
     setLatencySamples(kLatencySamples);
     charStage.prepare(sampleRate);
-    charStage.setMode(std::clamp(static_cast<int>(charModePtr->load(std::memory_order_relaxed)), 0, 2));
+    charStage.setMode(finiteIntOr(charModePtr->load(std::memory_order_relaxed), 0, 0, 2));
     charStage.reset(); // snap mode blends to the prepared mode
     charWasWet = true; // fresh snapped state: no reprime on first wet sample
     dryDelay.prepare(kLatencySamples);
@@ -357,19 +403,23 @@ sd::dsp::BandParams SDEQProcessor::getBandParamsSnapshot(int bandIdx) const noex
 {
     const auto& ptr = bandPtrs[static_cast<size_t>(bandIdx)];
     sd::dsp::BandParams bp;
-    bp.freqHz       = ptr.freq->load(std::memory_order_relaxed);
-    bp.gainDb       = ptr.gain->load(std::memory_order_relaxed);
-    bp.q            = ptr.q->load(std::memory_order_relaxed);
-    bp.type         = static_cast<sd::dsp::FilterType>(static_cast<int>(ptr.type->load(std::memory_order_relaxed)));
-    bp.stereo       = static_cast<sd::dsp::StereoMode>(static_cast<int>(ptr.stereo->load(std::memory_order_relaxed)));
+    // The single funnel of raw parameter values into the DSP: every
+    // value is guarded (non-finite -> fixed safe value) and clamped
+    // to its declared range. Bool loads compare against 0.5f, which
+    // is already NaN-safe (NaN compares false), so they need no guard.
+    bp.freqHz       = finiteOr(ptr.freq->load(std::memory_order_relaxed), 1000.0f, 20.0f, 20000.0f);
+    bp.gainDb       = finiteOr(ptr.gain->load(std::memory_order_relaxed), 0.0f, -18.0f, 18.0f);
+    bp.q            = finiteOr(ptr.q->load(std::memory_order_relaxed), 0.71f, 0.2f, 12.0f);
+    bp.type         = static_cast<sd::dsp::FilterType>(finiteIntOr(ptr.type->load(std::memory_order_relaxed), 0, 0, 7));
+    bp.stereo       = static_cast<sd::dsp::StereoMode>(finiteIntOr(ptr.stereo->load(std::memory_order_relaxed), 0, 0, 4));
     bp.active       = ptr.active->load(std::memory_order_relaxed) > 0.5f;
-    bp.slope        = static_cast<sd::dsp::FilterSlope>(static_cast<int>(ptr.slope->load(std::memory_order_relaxed)));
-    bp.dynRangeDb   = ptr.dynRng->load(std::memory_order_relaxed);
-    bp.dynThreshDb  = ptr.dynThr->load(std::memory_order_relaxed);
-    bp.dynAttackMs  = ptr.dynAtk->load(std::memory_order_relaxed);
-    bp.dynReleaseMs = ptr.dynRel->load(std::memory_order_relaxed);
+    bp.slope        = static_cast<sd::dsp::FilterSlope>(finiteIntOr(ptr.slope->load(std::memory_order_relaxed), 1, 0, 5));
+    bp.dynRangeDb   = finiteOr(ptr.dynRng->load(std::memory_order_relaxed), 0.0f, -18.0f, 18.0f);
+    bp.dynThreshDb  = finiteOr(ptr.dynThr->load(std::memory_order_relaxed), -18.0f, -48.0f, 0.0f);
+    bp.dynAttackMs  = finiteOr(ptr.dynAtk->load(std::memory_order_relaxed), 10.0f, 1.0f, 100.0f);
+    bp.dynReleaseMs = finiteOr(ptr.dynRel->load(std::memory_order_relaxed), 80.0f, 10.0f, 1000.0f);
     bp.extSidechain = ptr.extSc->load(std::memory_order_relaxed) > 0.5f;
-    bp.scFilter     = static_cast<sd::dsp::SidechainFilter>(static_cast<int>(ptr.scFlt->load(std::memory_order_relaxed)));
+    bp.scFilter     = static_cast<sd::dsp::SidechainFilter>(finiteIntOr(ptr.scFlt->load(std::memory_order_relaxed), 0, 0, 5));
     return bp;
 }
 
@@ -426,8 +476,8 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
     const bool bypassed   = hostBypassed || bypassPtr->load(std::memory_order_relaxed) > 0.5f;
     const bool soloOn     = soloPtr->load(std::memory_order_relaxed) > 0.5f;
     const bool autoGainOn = autoGainPtr->load(std::memory_order_relaxed) > 0.5f;
-    const float scaleMul  = scalePtr->load(std::memory_order_relaxed) * 0.01f;
-    const int charMode    = std::clamp(static_cast<int>(charModePtr->load(std::memory_order_relaxed)), 0, 2);
+    const float scaleMul  = finiteOr(scalePtr->load(std::memory_order_relaxed) * 0.01f, 1.0f, 0.5f, 2.0f);
+    const int charMode    = finiteIntOr(charModePtr->load(std::memory_order_relaxed), 0, 0, 2);
     const int numBands    = getNumBands();
 
     if (const auto mask = bandResetMask.exchange(0, std::memory_order_relaxed); mask != 0)
@@ -498,7 +548,11 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
     const float agDb = autoGainOn ? cachedAutoGainDb : 0.0f;
     autoGainDb.store(agDb, std::memory_order_relaxed);
 
-    const float outTarget = juce::Decibels::decibelsToGain(outGainPtr->load(std::memory_order_relaxed) + agDb);
+    // out_gain is guarded the same way as the band parameters; the Auto
+    // Gain contribution is guarded by the sum check so a non-finite
+    // cached value can never silence the output.
+    const float outDb = finiteOr(outGainPtr->load(std::memory_order_relaxed), 0.0f, -24.0f, 24.0f) + agDb;
+    const float outTarget = std::isfinite(outDb) ? juce::Decibels::decibelsToGain(outDb) : 1.0f;
     charStage.setMode(charMode);
 
     if (firstBlock)
@@ -679,6 +733,17 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
 void SDEQProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    // Schema version 2: the inactive A/B slot is stored with the state,
+    // so reopening a project restores both slots and the active one.
+    // Version 1 states (no schemaVersion) load with an empty other slot.
+    state.setProperty("schemaVersion", 2, nullptr);
+    state.setProperty("abActiveSlot", slotBActive ? 1 : 0, nullptr);
+    if (otherSlotState.isValid())
+    {
+        juce::ValueTree holder("ABSlotOther");
+        holder.addChild(otherSlotState.createCopy(), -1, nullptr);
+        state.addChild(holder, -1, nullptr);
+    }
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     if (xml != nullptr)
         copyXmlToBinary(*xml, destData);
@@ -690,6 +755,40 @@ void SDEQProcessor::setStateInformation(const void* data, int sizeInBytes)
     if (xml && xml->hasTagName(apvts.state.getType()))
     {
         auto newState = juce::ValueTree::fromXml(*xml);
+        // Schema version 2 (see getStateInformation): restore the
+        // inactive A/B slot and the active slot. Version 1 states
+        // have neither; they load with an empty other slot, as before.
+        const int schemaVersion = static_cast<int>(newState.getProperty("schemaVersion", 1));
+        const int restoredActiveSlot = juce::jlimit(0, 1, static_cast<int>(newState.getProperty("abActiveSlot", 0)));
+        juce::ValueTree restoredOther;
+        if (schemaVersion >= 2)
+        {
+            if (auto holder = newState.getChildWithName("ABSlotOther"); holder.isValid() && holder.getNumChildren() > 0)
+            {
+                restoredOther = holder.getChild(0).createCopy();
+                sanitizeStateTree(restoredOther);
+                // Strip any nested holder/properties a crafted state
+                // may carry, so they cannot leak into apvts.state on
+                // the next A/B toggle.
+                for (auto nested = restoredOther.getChildWithName("ABSlotOther"); nested.isValid();
+                     nested = restoredOther.getChildWithName("ABSlotOther"))
+                    restoredOther.removeChild(nested, nullptr);
+                restoredOther.removeProperty("schemaVersion", nullptr);
+                restoredOther.removeProperty("abActiveSlot", nullptr);
+            }
+        }
+        // Remove every holder, not just the first, so a crafted state
+        // cannot leave one behind in apvts.state.
+        for (auto holder = newState.getChildWithName("ABSlotOther"); holder.isValid();
+             holder = newState.getChildWithName("ABSlotOther"))
+            newState.removeChild(holder, nullptr);
+        newState.removeProperty("schemaVersion", nullptr);
+        newState.removeProperty("abActiveSlot", nullptr);
+
+        // Whether the state carries num_bands is decided before
+        // sanitizing: a present-but-non-finite num_bands is removed by
+        // the sanitizer and keeps the current value, and must not
+        // trigger the old 12-band complement below.
         bool hasNumBands = false;
         for (auto child : newState)
         {
@@ -699,11 +798,15 @@ void SDEQProcessor::setStateInformation(const void* data, int sizeInBytes)
                 break;
             }
         }
+        sanitizeStateTree(newState);
         apvts.replaceState(newState);
-        // A/B slots hold a copy of the previous session's state: clear them
-        // so toggling A/B after loading cannot switch back to stale state.
-        otherSlotState = juce::ValueTree();
-        slotBActive = false;
+        // The restored other slot is accepted only if it is a state
+        // tree of the same type; anything else is treated as never
+        // stored. Without a stored slot, slot B starts empty and the
+        // first A/B press copies the current state into it, as before.
+        otherSlotState = (restoredOther.isValid() && restoredOther.hasType(apvts.state.getType()))
+                             ? restoredOther : juce::ValueTree();
+        slotBActive = otherSlotState.isValid() && restoredActiveSlot == 1;
         // States saved by the old fixed 12-band version have no num_bands:
         // complement it to 12 so bands 7-12 keep being processed. When the
         // state does contain num_bands, its value is respected as-is.

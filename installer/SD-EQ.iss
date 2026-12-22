@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.13"
+  #define MyAppVersion "1.2.0"
 #endif
 #ifndef Vst3SourceDir
   #define Vst3SourceDir "..\build\SD_EQ_artefacts\Release\VST3\SD-EQ.vst3"
@@ -24,7 +24,7 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 DefaultDirName={commoncf64}\VST3\SD-Audio
 DisableProgramGroupPage=yes
-LicenseFile=..\LICENSE-GPLv3.txt
+LicenseFile=..\LICENSE-AGPLv3.txt
 OutputDir={#OutputDirPath}
 OutputBaseFilename={#OutputFileBase}
 Compression=lzma2

@@ -110,6 +110,88 @@ int main()
         check(hp6Db < -5.0f && hp6Db > -9.0f, "6 dB/oct HP is about -7 dB one octave below fc");
     }
 
+    // 2b. 36 dB/oct is a true 6th-order cascade (3 SVF stages). The
+    // pre-fix implementation was 2 SVF stages + 1 pole (5th order,
+    // asymptotic 30 dB/oct). The fc attenuation is -9.03 dB in both
+    // (2 x -3.01 dB + 1-pole -3.01 dB happens to equal 3 x -3.01 dB
+    // at Q = 0.7071), so the discriminator is the asymptotic slope
+    // between one and two octaves out: about 36 dB/oct after the
+    // fix, about 30 dB/oct before it. The fc value is pinned anyway.
+    {
+        SVFBand band;
+        band.prepare(sr);
+        const float q = 0.7071f;
+        for (auto type : { FilterType::LowPass, FilterType::HighPass })
+        {
+            BandParams p; p.type = type; p.freqHz = 1000.0f; p.q = q;
+            p.slope = FilterSlope::dB36; p.active = true;
+            const float fcDb = db(band.evalMagnitudeSq(1000.0f, p, 1.0f));
+            check(near(fcDb, -9.03f, 0.2f),
+                  type == FilterType::LowPass ? "36 dB LP eval is -9.03 dB at fc"
+                                              : "36 dB HP eval is -9.03 dB at fc");
+            const float f1 = type == FilterType::LowPass ? 2000.0f : 500.0f;
+            const float f2 = type == FilterType::LowPass ? 4000.0f : 250.0f;
+            const float d1 = db(band.evalMagnitudeSq(f1, p, 1.0f));
+            const float d2 = db(band.evalMagnitudeSq(f2, p, 1.0f));
+            check(near(d1 - d2, 36.0f, 2.5f),
+                  type == FilterType::LowPass ? "36 dB LP slope is 36 dB/oct between 1 and 2 octaves out"
+                                              : "36 dB HP slope is 36 dB/oct between 1 and 2 octaves out");
+        }
+        // 18 dB keeps its odd pole: 1 SVF stage + 1 pole = -6.02 dB at fc
+        // at Q = 0.7071 (each stage and the pole contribute -3.01 dB;
+        // the same total as 24 dB's 2 stages). This pins hasOddPole for dB18 so the
+        // 36 dB change cannot silently drop it.
+        for (auto type : { FilterType::LowPass, FilterType::HighPass })
+        {
+            BandParams p; p.type = type; p.freqHz = 1000.0f; p.q = q;
+            p.slope = FilterSlope::dB18; p.active = true;
+            check(near(db(band.evalMagnitudeSq(1000.0f, p, 1.0f)), -6.02f, 0.25f),
+                  type == FilterType::LowPass ? "18 dB LP eval is -6.02 dB at fc (odd pole kept)"
+                                              : "18 dB HP eval is -6.02 dB at fc (odd pole kept)");
+        }
+    }
+
+    // 2c. 36 dB/oct through the actual sample path: a 1 kHz sine through
+    // a 36 dB LP at fc = 1 kHz settles at 0.5 * 10^(-9.03/20).
+    {
+        SVFBand band;
+        band.prepare(sr);
+        BandParams p; p.type = FilterType::LowPass; p.freqHz = 1000.0f; p.q = 0.7071f;
+        p.slope = FilterSlope::dB36; p.active = true;
+        band.setTarget(p, 1.0f);
+        const float peak = sinePeak(band, 1000.0f, sr, 48000);
+        check(near(peak, 0.5f * std::pow(10.0f, -9.03f / 20.0f), 0.01f),
+              "36 dB LP sine at fc is -9.03 dB (sample path)");
+    }
+
+    // 2d. BandPass 36 dB/oct stays 2 stages in both the sample path and
+    // the evaluation formula (the 3-stage change is HP/LP only), so the
+    // graph curve and Auto Gain agree with the audio. At fc the bandpass
+    // passes at 0 dB in both paths; one and two octaves above fc the
+    // audio and the evaluation agree, so the slope agrees too.
+    {
+        SVFBand band;
+        band.prepare(sr);
+        BandParams p; p.type = FilterType::BandPass; p.freqHz = 1000.0f; p.q = 0.7071f;
+        p.slope = FilterSlope::dB36; p.active = true;
+        const float evalDb = db(band.evalMagnitudeSq(2000.0f, p, 1.0f));
+        band.setTarget(p, 1.0f);
+        const float peak = sinePeak(band, 2000.0f, sr, 48000);
+        const float audioDb = 20.0f * std::log10(std::max(1e-9f, peak / 0.5f));
+        check(std::abs(audioDb - evalDb) < 1.0f, "36 dB BP audio matches evaluation one octave above fc");
+        const float evalFcDb = db(band.evalMagnitudeSq(1000.0f, p, 1.0f));
+        const float peakFc = sinePeak(band, 1000.0f, sr, 48000);
+        const float audioFcDb = 20.0f * std::log10(std::max(1e-9f, peakFc / 0.5f));
+        check(std::abs(evalFcDb) < 0.3f && std::abs(audioFcDb) < 0.5f,
+              "36 dB BP is 0 dB at fc in evaluation and audio");
+        const float evalDb2 = db(band.evalMagnitudeSq(4000.0f, p, 1.0f));
+        const float peak2 = sinePeak(band, 4000.0f, sr, 48000);
+        const float audioDb2 = 20.0f * std::log10(std::max(1e-9f, peak2 / 0.5f));
+        check(std::abs(audioDb2 - evalDb2) < 1.0f, "36 dB BP audio matches evaluation two octaves above fc");
+        check(std::abs((audioDb - audioDb2) - (evalDb - evalDb2)) < 1.0f,
+              "36 dB BP slope between 1 and 2 octaves out matches evaluation");
+    }
+
     // 3. Auto Gain evaluation values: a +6 dB bell evaluates to about +6 dB
     //    at its centre and about 0 dB far away; BandPass magnitude depends
     //    on slope (the value the Auto Gain change detection must watch).
@@ -548,6 +630,19 @@ int main()
                 if (n >= N - 24000) sum += l;
             }
             check(std::abs(sum / 24000.0) < 0.002, "charMode 2 DC offset removed by blocker");
+        }
+        // Prime replay length: ~85 ms at every sample rate, so the DC
+        // blocker (about 32 ms time constant) settles to under 7% of
+        // the initial error on Character switch-on. The old 16000-step
+        // cap covered only 41.7 ms at 384 kHz (about 1.3 constants).
+        {
+            CharacterStage cs48; cs48.prepare(48000.0);
+            check(cs48.getPrimeSteps() == 4080, "primeSteps is 85 ms (4080) at 48 kHz");
+            CharacterStage cs192; cs192.prepare(192000.0);
+            check(cs192.getPrimeSteps() == 16320, "primeSteps is 85 ms (16320) at 192 kHz");
+            CharacterStage cs384; cs384.prepare(384000.0);
+            check(cs384.getPrimeSteps() == 32640, "primeSteps is 85 ms (32640) at 384 kHz");
+            check(cs384.getPrimeSteps() < CharacterStage::getHistorySize(), "primeSteps fits the input history ring at 384 kHz");
         }
     }
 

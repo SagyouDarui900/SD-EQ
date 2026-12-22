@@ -114,6 +114,15 @@ void initCapBtn(juce::TextButton& b, juce::Component& parent, bool dark = false,
     b.getProperties().set("darkStyle", dark);
     parent.addAndMakeVisible(b);
 }
+
+// Read a raw integer parameter value without ever casting a non-finite
+// or huge float to int (a damaged state file can deliver one). The
+// clamp runs before the cast.
+int finiteInt(float v, int fallback, int lo, int hi) noexcept
+{
+    if (!std::isfinite(v)) return fallback;
+    return static_cast<int>(std::clamp(v, static_cast<float>(lo), static_cast<float>(hi)));
+}
 } // namespace
 
 SDEQEditor::SDEQEditor(SDEQProcessor& p)
@@ -150,7 +159,7 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     {
         if (auto* param = processor.apvts.getParameter("char_mode"))
         {
-            const int cur = static_cast<int>(processor.apvts.getRawParameterValue("char_mode")->load());
+            const int cur = finiteInt(processor.apvts.getRawParameterValue("char_mode")->load(), 0, 0, 2);
             param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>((cur + 1) % 3)));
             updateControlStates();
         }
@@ -173,6 +182,22 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
         eqGraph.setTiltMode(tiltMode);
         eqGraph.repaint();
     };
+
+    // Display range: cycles +/-18 -> +/-12 -> +/-30 dB. Display only;
+    // the audio path and the +/-18 dB band gain range are unaffected.
+    initCapBtn(rangeBtn, *this, true, false);
+    rangeBtn.onClick = [this]()
+    {
+        const float cur = eqGraph.getDisplayRange();
+        const float next = cur == 18.0f ? 12.0f : cur == 12.0f ? 30.0f : 18.0f;
+        rangeBtn.setButtonText(next == 18.0f ? "±18" : next == 12.0f ? "±12" : "±30");
+        eqGraph.setDisplayRange(next);
+        eqGraph.repaint();
+    };
+
+    // Piano keyboard strip along the bottom of the graph (toggle).
+    initCapBtn(keysBtn, *this, true, true);
+    keysBtn.onClick = [this]() { eqGraph.setShowPianoKeys(keysBtn.getToggleState()); eqGraph.repaint(); };
 
     // Column 1: Band Buttons + Active + Slope + 8 Filter Types
     for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
@@ -209,7 +234,7 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
         if (auto* param = processor.apvts.getParameter(id))
         {
             static const int order[6] = { 0, 1, 4, 2, 5, 3 };
-            const int cur = std::clamp(static_cast<int>(processor.apvts.getRawParameterValue(id)->load()), 0, 5);
+            const int cur = finiteInt(processor.apvts.getRawParameterValue(id)->load(), 1, 0, 5);
             int idx = 0;
             for (int k = 0; k < 6; ++k) if (order[k] == cur) { idx = k; break; }
             param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(order[(idx + 1) % 6])));
@@ -244,7 +269,7 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
         const auto id = "b" + juce::String(selectedBand + 1) + "_stereo";
         if (auto* param = processor.apvts.getParameter(id))
         {
-            const int cur = static_cast<int>(processor.apvts.getRawParameterValue(id)->load());
+            const int cur = finiteInt(processor.apvts.getRawParameterValue(id)->load(), 0, 0, 4);
             param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>((cur + 1) % 5)));
             updateControlStates();
         }
@@ -487,7 +512,7 @@ void SDEQEditor::updateControlStates()
     setTextIfChanged(abBtn, isB ? "B" : "A");
     abBtn.setToggleState(isB, juce::dontSendNotification);
 
-    const int cm = std::clamp(static_cast<int>(processor.apvts.getRawParameterValue("char_mode")->load()), 0, 2);
+    const int cm = finiteInt(processor.apvts.getRawParameterValue("char_mode")->load(), 0, 0, 2);
     static const char* cmNames[3] = { "CLN", "SBT", "WRM" };
     setTextIfChanged(charBtn, cmNames[cm]);
     charBtn.setToggleState(cm > 0, juce::dontSendNotification);
@@ -1150,6 +1175,8 @@ void SDEQEditor::resized()
     abBtn.setBounds(juce::Rectangle<float>(gx + 214 * sc, L.headerY, 28 * sc, L.headerH).toNearestInt());
     charBtn.setBounds(juce::Rectangle<float>(gx + 246 * sc, L.headerY, 38 * sc, L.headerH).toNearestInt());
     const float apX = gx + gw - 148 * sc;
+    rangeBtn.setBounds(juce::Rectangle<float>(apX - 100 * sc, L.headerY, 46 * sc, L.headerH).toNearestInt());
+    keysBtn.setBounds(juce::Rectangle<float>(apX - 50 * sc, L.headerY, 46 * sc, L.headerH).toNearestInt());
     preBtn.setBounds(juce::Rectangle<float>(apX, L.headerY, 44 * sc, L.headerH).toNearestInt());
     frzBtn.setBounds(juce::Rectangle<float>(apX + 48 * sc, L.headerY, 46 * sc, L.headerH).toNearestInt());
     tiltBtn.setBounds(juce::Rectangle<float>(apX + 98 * sc, L.headerY, 50 * sc, L.headerH).toNearestInt());

@@ -7,20 +7,23 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 - **Format**: JSFX, VST3
 - **Supported OS**: Windows (VST3 build and distributed binary), any environment where REAPER runs (JSFX)
 - **Framework**: JUCE 8 (VST3), C++20
-- **Version**: 1.1.13
-- **License**: Source code under the MIT License. The VST3 binary built with JUCE 8 is distributed under the GNU General Public License v3.
+- **Version**: 1.2.0
+- **License**: Source code under the MIT License. The VST3 binary built with JUCE 8 is subject to the AGPLv3 terms (see "License").
 
 ## Features
 
 - **Band count**: Initial 6 bands. JSFX supports up to 20 bands, VST3 supports up to 24 bands. The JSFX limit comes from REAPER's 256-slider limit: 20 bands x 12 sliders + 1 band-count slider + 5 globals = 246 sliders. VST3 has 319 parameters (24 bands x 13 + 6 globals + 1 band count).
 - **8 filter types**: `BELL`, `LSHF` (Low Shelf), `HSHF` (High Shelf), `HPF` (High Pass), `LPF` (Low Pass), `NTCH` (Notch), `BPF` (Band Pass), `APF` (All Pass).
 - **Slope selection**: HPF and LPF slopes are `6 / 12 / 24 / 48 dB/oct` in JSFX and `6 / 12 / 18 / 24 / 36 / 48 dB/oct` in VST3.
-- **Slope cascade (by design)**: The 24 dB and 48 dB slopes repeat same-Q stages (2 stages for 24 dB, 4 stages for 48 dB). Attenuation at the cutoff frequency is -6 dB at 24 dB and -12 dB at 48 dB, unlike a Butterworth alignment (-3 dB).
+- **Slope cascade (by design)**: The 24 dB, 36 dB, and 48 dB slopes repeat same-Q stages (2 stages for 24 dB, 3 stages for 36 dB, 4 stages for 48 dB). With Q at 0.7071, attenuation at the cutoff frequency is -6 dB at 24 dB, -9 dB at 36 dB, and -12 dB at 48 dB, unlike a Butterworth alignment (-3 dB). With Q at 0.7071, the 24 dB cascade equals LR4 (Linkwitz-Riley 4th order), and 48 dB equals two LR4 stages in series (8th order). There is no selectable Butterworth/LR4 parameter.
 - **TPT SVF DSP with decramping**: Uses Zavalishin's trapezoidal State Variable Filter topology. Q is decramped near Nyquist with `sin(ω0)/ω0`. Parameter smoothing is about 5 ms. Latency is 0 samples in the JSFX version and a fixed 32 samples in the VST3 version (compensation for the Character 2x oversampling, in all modes). Decramping applies to Bell, Shelf, Notch, Band Pass, and All Pass. It does not apply to HPF and LPF: applying it would lower their Q too much at high frequencies, so their effective Q rises at high frequencies.
 - **Output safety clamp**: When the EQ is enabled, the output is clamped to ±4.0 (about +12 dBFS).
 - **Per-band dynamic EQ**: Threshold, Range, Attack, Release, internal / external sidechain (channels 3/4), and sidechain pre-filters (in VST3: `Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz`).
 - **Stereo / M-S processing**: Each band routes to `Stereo`, `Mid`, `Side`, `Left`, or `Right`.
-- **Real-time analyzer and metering**: Pre/post FFT spectrum with cut/boost delta fills, `FRZ` (Freeze), tilt selection (`+4.5 dB`, `+3.0 dB`, `0 dB`), envelope scope, and `L/R` / `dM/dS` meters.
+- **Real-time analyzer and metering**: Pre/post FFT spectrum with cut/boost delta fills, `FRZ` (Freeze), tilt selection (`+4.5 dB`, `+3.0 dB`, `0 dB`), envelope scope, and `L/R` / `dM/dS` meters. The FFT analyzer uses 4096 points (VST3; JSFX uses 2048 points).
+- **Display range** (VST3): Switch the graph display range between `±18 dB`, `±12 dB`, and `±30 dB` (the `±18` button in the header). Display only; the audio path and the band gain range (±18 dB) are unaffected.
+- **Piano roll display** (VST3): Show a piano keyboard along the bottom of the graph (the `KEYS` button in the header). The keys follow the 20 Hz to 20 kHz log frequency axis and label the C notes.
+- **Spectrum Grab** (VST3): `Alt` + double-click on empty graph area snaps the frequency to the strongest pre-EQ spectrum peak within +/-1 octave of the cursor and enables a Bell band at 0 dB gain. With a silent spectrum, the cursor frequency is used.
 - **Global controls**: Output Gain, Gain Scale, Auto Gain, Bypass, Character Mode (`CLN` / `SBT` / `WRM` in VST3), A/B Compare (VST3), and 13 factory presets.
 - **Auto Gain**: Evaluates 24 logarithmically spaced points from 80 Hz to 10 kHz. HP/LP bands are excluded from the evaluation. Compensation is limited to ±12 dB. Only static gain is evaluated; gain changes from dynamic EQ are not included.
 - **UI**: Uses the Audiowide and Share Tech Mono fonts. Colors use a fixed Light / Orange palette. There is no theme switch.
@@ -35,7 +38,7 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 - **Sidechain**: A signal, separate from the signal being processed, that triggers the processing. An external sidechain uses the signal sent to channels 3/4.
 - **M-S**: Mid/Side processing. The signal is split into Mid (sum of left and right) and Side (difference of left and right) and processed separately.
 - **Auto Gain**: A function that adjusts output gain automatically to compensate for volume changes caused by the EQ.
-- **A/B compare**: A function that switches between two setting slots, A and B, to compare them. Switching does not send automation notifications to the host.
+- **A/B compare**: A function that switches between two setting slots, A and B, to compare them. Switching does not send automation notifications to the host. The inactive slot and the active slot are saved together with the project and restored on reload (state format version 2; version 1 states load with an empty inactive slot).
 - **Tilt**: A setting that corrects the slope of the spectrum display. It sets how much the display is lowered as frequency rises.
 - **Freeze (FRZ)**: A function that stops spectrum display updates and keeps the current display.
 
@@ -186,9 +189,9 @@ SD-EQ/
 ├── installer/
 │   └── SD-EQ.iss           # Windows installer (Inno Setup 6)
 ├── .github/workflows/
-│   └── build.yml           # Windows build and Release workflow
+│   └── build.yml           # Windows/Linux build, ASan/UBSan, pluginval, and Release workflow
 ├── LICENSE                 # MIT License
-├── LICENSE-GPLv3.txt       # GNU General Public License v3 (VST3 binary distribution)
+├── LICENSE-AGPLv3.txt       # Full text of the AGPLv3 terms that apply to the binary built with JUCE 8
 ├── README.md               # This file (Japanese)
 └── README.en.md            # English README
 ```
@@ -197,10 +200,12 @@ SD-EQ/
 
 - This plugin was created with the support of generative AI. Support for environment-specific issues and feature requests may not be available. Pull requests for bug fixes are welcome.
 - The author is not responsible for any damage or problems arising from the use of this software.
+- Manufacturer code change: the VST3 manufacturer code changed from `SDsr` to `SgDr` (shared across the SD-Audio series). Existing projects that used the old version need the DAW to re-recognize the plugin. The moduleinfo Vendor `SD-Audio` is unchanged.
+- 36 dB/oct change: the HPF/LPF 36 dB/oct slope changed from 2 SVF stages + 1 pole (5th order, asymptotic 30 dB/oct) to 3 SVF stages (true 6th order, 36 dB/oct). Attenuation at the cutoff frequency is -9.03 dB (with Q at 0.7071). Settings that used 36 dB/oct in the old version sound different away from the cutoff. The BPF 36 dB/oct stays 2 stages.
 
 ## License
 
 - **Source code**: [MIT License](LICENSE) (Copyright (c) 2026 🈂️行).
-- **VST3 binary**: The VST3 binary built with JUCE 8 is distributed under the [GNU General Public License v3](LICENSE-GPLv3.txt). Source code is public at https://github.com/SagyouDarui900/SD-EQ.
+- **VST3 binary**: The VST3 binary built with JUCE 8 is subject to the [GNU Affero General Public License v3.0](LICENSE-AGPLv3.txt). JUCE 8 is offered under AGPLv3 or a commercial license; this plugin is distributed under AGPLv3. See also the [JUCE licence terms](https://juce.com/juce-8-licence/). Source code is public at https://github.com/SagyouDarui900/SD-EQ.
 - **Bundled fonts**: `Audiowide` and `Share Tech Mono` are distributed under the **SIL Open Font License 1.1** (see `Audiowide-OFL.txt` and `ShareTechMono-OFL.txt` in `VST3-Source/Resources/Fonts/`).
-- **JUCE 8** (required separately to build VST3): Subject to JUCE's licensing terms.
+- Note that the licensing notes here are a wording cleanup, not legal advice. Consult a specialist when a licensing decision is needed.

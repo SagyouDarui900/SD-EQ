@@ -12,8 +12,8 @@ namespace sd::ui
 class EQGraphComponent : public juce::Component
 {
 public:
-    static constexpr int kFftOrder = 11;
-    static constexpr int kFftSize  = 1 << kFftOrder; // 2048
+    static constexpr int kFftOrder = 12;
+    static constexpr int kFftSize  = 1 << kFftOrder; // 4096
     static constexpr int kPts      = 110;
 
     explicit EQGraphComponent(SDEQProcessor& proc, const RetroLookAndFeel& look)
@@ -31,6 +31,38 @@ public:
     void setShowPre(bool v) noexcept { showPre = v; }
     void setFreeze(bool v) noexcept { freeze = v; }
     void setTiltMode(int m) noexcept { tiltMode = m; }
+    // Display range in dB (+/-): 18 (default), 12, or 30. The graph
+    // mapping, grid, labels, hover readout, and drag/double-click gain
+    // all follow it; the audio path is unaffected.
+    void setDisplayRange(float rangeDb) noexcept { displayRangeDb = rangeDb; repaint(); }
+    float getDisplayRange() const noexcept { return displayRangeDb; }
+    void setShowPianoKeys(bool v) noexcept { showPianoKeys = v; repaint(); }
+    bool getShowPianoKeys() const noexcept { return showPianoKeys; }
+
+    // Find the strongest pre-EQ spectrum peak near centreHz (within
+    // +/-1 octave). Returns the peak frequency, or -1 if the spectrum
+    // is silent (below -60 dB) there. Used by Alt+double-click
+    // (Spectrum Grab) in mouseDown. The display curve carries the
+    // tilt (up to +4.5 dB/oct) and a +6 dB offset, so the comparison
+    // undoes the tilt first; otherwise the peak would be biased
+    // toward high frequencies by up to 9 dB across the search range.
+    // Resolution is the 111-point display curve (about 1.1 semitones).
+    float findSpectrumPeakHz(float centreHz) const noexcept
+    {
+        const float lo = std::max(20.0f, centreHz * 0.5f);
+        const float hi = std::min(20000.0f, centreHz * 2.0f);
+        const float tiltSlope = (tiltMode == 1) ? 4.5f : (tiltMode == 2) ? 3.0f : 0.0f;
+        float bestDb = -60.0f;
+        float bestHz = -1.0f;
+        for (int pt = 0; pt <= kPts; ++pt)
+        {
+            const float f = 20.0f * std::exp(std::log(1000.0f) * (static_cast<float>(pt) / kPts));
+            if (f < lo || f > hi) continue;
+            const float v = specPreDisp[static_cast<size_t>(pt)] - tiltSlope * std::log2(f / 1000.0f) - 6.0f;
+            if (v > bestDb) { bestDb = v; bestHz = f; }
+        }
+        return bestHz;
+    }
 
     std::function<void(int)> onBandSelected;
     std::function<void()> onParameterEdited;
@@ -78,6 +110,10 @@ public:
 
         const float gx = inner.getX(), gy = inner.getY(), gw = inner.getWidth(), gh = inner.getHeight();
         const float ly0 = dbToY(0.0f, gy, gh);
+        // Piano strip height (0 when off). The 13 px floor keeps the C
+        // labels (10.5 px font floor) inside the strip at the minimum
+        // window size.
+        const float pianoStripH = showPianoKeys ? std::max(14.0f * sc, 13.0f) : 0.0f;
 
         // 1. Evaluate EQ Curve
         const float scaleMul = processor.apvts.getRawParameterValue("scale")->load() * 0.01f;
@@ -202,7 +238,10 @@ public:
             const float x = snapForWidthScaled(freqToX(f, gx, gw), hairW, renderScale);
             g.drawLine(x, gy, x, gBot, hairW);
         }
-        for (float db : { -12.0f, -6.0f, 6.0f, 12.0f })
+        // Horizontal grid lines at +/-1/3 and +/-2/3 of the display
+        // range (+/-12 and +/-6 dB at the default +/-18 dB range).
+        const float rangeDb = displayRangeDb;
+        for (float db : { -rangeDb * 2.0f / 3.0f, -rangeDb / 3.0f, rangeDb / 3.0f, rangeDb * 2.0f / 3.0f })
         {
             const float y = snapForWidthScaled(dbToY(db, gy, gh), hairW, renderScale);
             g.drawLine(gx, y, gx + gw, y, hairW);
@@ -229,13 +268,16 @@ public:
             g.setFont(axisFont);
             const float ah = axisFont.getHeight() * 1.3f;
             auto axisW = [&](const char* t) { return axisFont.getStringWidthFloat(t) + 4.0f * sc; };
-            const float freqY = gBot - ah - 1.0f * sc;
+            // With the piano strip on, the frequency labels move up by
+            // the strip height so they stay above the keys.
+            const float freqY = gBot - pianoStripH - ah - 1.0f * sc;
             g.drawText("100", juce::Rectangle<float>(freqToX(100, gx, gw) + 3.0f * sc, freqY, axisW("100"), ah), juce::Justification::left);
             g.drawText("1k",  juce::Rectangle<float>(freqToX(1000, gx, gw) + 3.0f * sc, freqY, axisW("1k"), ah), juce::Justification::left);
             g.drawText("10k", juce::Rectangle<float>(freqToX(10000, gx, gw) + 3.0f * sc, freqY, axisW("10k"), ah), juce::Justification::left);
-            g.drawText("+12", juce::Rectangle<float>(gx + 4.0f * sc, dbToY(12, gy, gh) + 2.0f * sc, axisW("+12"), ah), juce::Justification::left);
+            const juce::String gridLabel = juce::String(static_cast<int>(std::round(rangeDb * 2.0f / 3.0f)));
+            g.drawText("+" + gridLabel, juce::Rectangle<float>(gx + 4.0f * sc, dbToY(rangeDb * 2.0f / 3.0f, gy, gh) + 2.0f * sc, axisW("+12"), ah), juce::Justification::left);
             g.drawText("0",   juce::Rectangle<float>(gx + 4.0f * sc, ly0 + 2.0f * sc, axisW("0"), ah), juce::Justification::left);
-            g.drawText("-12", juce::Rectangle<float>(gx + 4.0f * sc, dbToY(-12, gy, gh) - ah - 1.0f * sc, axisW("-12"), ah), juce::Justification::left);
+            g.drawText("-" + gridLabel, juce::Rectangle<float>(gx + 4.0f * sc, dbToY(-rangeDb * 2.0f / 3.0f, gy, gh) - ah - 1.0f * sc, axisW("-12"), ah), juce::Justification::left);
         }
 
         // 5. Spectrum Contours & EQ Curves
@@ -287,6 +329,62 @@ public:
             g.drawText("S/R", juce::Rectangle<float>(lx + swW + gapST, ly, tw, lh), juce::Justification::left);
         }
         strokeArr(py1, bypassed ? palette.borderLine : palette.mainAccent, strokeWidth(kLineMain, sc));
+
+        // Piano keyboard strip along the bottom of the graph (toggleable
+        // with the KEYS button): keys from 20 Hz to 20 kHz on the log
+        // frequency axis. Each note's frequency sits at the centre of
+        // its key: a white key spans from the midpoint to the previous
+        // white note to the midpoint to the next white note, so the
+        // white keys are continuous; a black key spans one semitone
+        // centred on its note and is filled on top (70% height, so
+        // the white keys show below it). C labels are centred on
+        // their key. The strip is opaque and covers the bottom of the
+        // spectrum/curve; it is off by default.
+        if (showPianoKeys)
+        {
+            const float pStripY = gBot - pianoStripH;
+            g.setColour(palette.baseBg);
+            g.fillRect(gx, pStripY, gw, pianoStripH);
+            auto midiFreq = [](int m) { return 440.0f * std::pow(2.0f, static_cast<float>(m - 69) / 12.0f); };
+            auto isBlackKey = [](int m) { const int pc = ((m % 12) + 12) % 12; return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10; };
+            // Centre x of note m, and the key edges as midpoints (in x,
+            // i.e. geometric means in frequency) to the neighbours.
+            auto keyCentreX = [&](int m) { return freqToX(midiFreq(m), gx, gw); };
+            auto clampX = [&](float x) { return std::clamp(x, gx, gx + gw); };
+            for (int m = 15; m <= 135; ++m)
+            {
+                if (isBlackKey(m)) continue;
+                const int prevWhite = isBlackKey(m - 1) ? m - 2 : m - 1;
+                const int nextWhite = isBlackKey(m + 1) ? m + 2 : m + 1;
+                const float xc = keyCentreX(m);
+                const float x0 = clampX(0.5f * (keyCentreX(prevWhite) + xc));
+                const float x1 = clampX(0.5f * (xc + keyCentreX(nextWhite)));
+                if (x1 - x0 < 0.5f) continue; // narrower than half a pixel: skip
+                g.setColour(palette.borderLine);
+                g.drawRect(x0, pStripY, x1 - x0, pianoStripH, hairW);
+            }
+            for (int m = 15; m <= 135; ++m)
+            {
+                if (!isBlackKey(m)) continue;
+                const float xc = keyCentreX(m);
+                const float x0 = clampX(0.5f * (keyCentreX(m - 1) + xc));
+                const float x1 = clampX(0.5f * (xc + keyCentreX(m + 1)));
+                if (x1 - x0 < 0.5f) continue;
+                g.setColour(palette.textMain);
+                g.fillRect(x0, pStripY, x1 - x0, pianoStripH * 0.7f);
+            }
+            const juce::Font keyFont = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc));
+            g.setFont(keyFont);
+            g.setColour(palette.textMain);
+            for (int m = 24; m <= 132; m += 12)
+            {
+                const juce::String label = "C" + juce::String(m / 12 - 1);
+                const float w = keyFont.getStringWidthFloat(label) + 2.0f * sc;
+                const float x = keyCentreX(m) - w * 0.5f;
+                if (x + w > gx + gw) break;
+                g.drawText(label, juce::Rectangle<float>(x, pStripY, w, pianoStripH), juce::Justification::centred);
+            }
+        }
 
         // 6. Band Nodes
         for (int b = 0; b < numBands; ++b)
@@ -343,7 +441,7 @@ public:
         {
             const float ht = std::clamp((hoverPos.x - gx) / gw, 0.0f, 1.0f);
             const float hf = 20.0f * std::exp(std::log(1000.0f) * ht);
-            const float hdb = zeroRounded((0.5f - (hoverPos.y - gy) / gh) * 36.0f);
+            const float hdb = zeroRounded((0.5f - (hoverPos.y - gy) / gh) * (2.0f * displayRangeDb));
             const int semi = static_cast<int>(std::floor(12.0f * std::log2(hf / 440.0f) + 69.5f));
             static const char* notes[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
             const int oct = static_cast<int>(std::floor(semi / 12.0f)) - 1;
@@ -418,8 +516,18 @@ public:
             if (target >= 0)
             {
                 const float nt = std::clamp((e.position.x - gx) / gw, 0.0f, 1.0f);
-                const float nf = 20.0f * std::exp(std::log(1000.0f) * nt);
-                const float ng = std::clamp((0.5f - (e.position.y - gy) / gh) * 36.0f, -18.0f, 18.0f);
+                float nf = 20.0f * std::exp(std::log(1000.0f) * nt);
+                float ng = std::clamp((0.5f - (e.position.y - gy) / gh) * (2.0f * displayRangeDb), -18.0f, 18.0f);
+                if (e.mods.isAltDown())
+                {
+                    // Spectrum Grab: snap to the strongest pre-EQ peak
+                    // within +/-1 octave of the cursor and start flat
+                    // (0 dB). With a silent spectrum the cursor
+                    // frequency is kept.
+                    const float peak = findSpectrumPeakHz(nf);
+                    if (peak > 0.0f) nf = peak;
+                    ng = 0.0f;
+                }
                 setBandParam(target, "freq", nf);
                 setBandParam(target, "gain", ng);
                 setBandParam(target, "type", 0.0f);
@@ -453,7 +561,7 @@ public:
             // Node y is the scaled gain, so divide the drag delta by the
             // scale to keep the node under the cursor.
             const float scaleMul = std::max(0.01f, processor.apvts.getRawParameterValue("scale")->load() * 0.01f);
-            setBandParam(dragBand, "gain", std::clamp(dragStartGain + (dy / gh) * 36.0f * fine / scaleMul, -18.0f, 18.0f));
+            setBandParam(dragBand, "gain", std::clamp(dragStartGain + (dy / gh) * (2.0f * displayRangeDb) * fine / scaleMul, -18.0f, 18.0f));
         }
         if (onParameterEdited) onParameterEdited();
     }
@@ -489,9 +597,9 @@ private:
         return gx + gw * (std::log(std::clamp(f, 20.0f, 20000.0f) / 20.0f) / std::log(1000.0f));
     }
 
-    static float dbToY(float db, float gy, float gh) noexcept
+    float dbToY(float db, float gy, float gh) const noexcept
     {
-        return gy + gh * (0.5f - std::clamp(db, -18.0f, 18.0f) / 36.0f);
+        return gy + gh * (0.5f - std::clamp(db, -displayRangeDb, displayRangeDb) / (2.0f * displayRangeDb));
     }
 
     void selectBand(int b)
@@ -608,7 +716,8 @@ private:
     std::array<float, kFftSize * 2> fftData {};
     std::array<float, kPts + 1> specPreDisp {}, specPostDisp {};
     int selectedBand = 0, dragBand = -1, tiltMode = 1;
-    bool showPre = true, freeze = false;
+    bool showPre = true, freeze = false, showPianoKeys = false;
+    float displayRangeDb = 18.0f; // graph display range (+/- dB)
     juce::Point<float> hoverPos { -1.0f, -1.0f }, dragStartPos {};
     float dragStartFreq = 1000.0f, dragStartGain = 0.0f, dragStartQNorm = 0.3f;
 };
