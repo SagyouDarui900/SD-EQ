@@ -7,7 +7,7 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 - **Format**: JSFX, VST3
 - **Supported OS**: Windows (VST3 build and distributed binary), any environment where REAPER runs (JSFX)
 - **Framework**: JUCE 8 (VST3), C++20
-- **Version**: 1.2.0
+- **Version**: 1.2.1
 - **License**: Source code under the MIT License. The VST3 binary built with JUCE 8 is subject to the AGPLv3 terms (see "License").
 
 ## Features
@@ -70,7 +70,7 @@ ZIP (manual placement):
 
 - Double-click an empty area on the graph to activate the next unused band as a `BELL` filter. If no unused band exists, a new band is added instead (up to the limit).
 - Use the `+` / `-` buttons after the band buttons to add a band or remove the selected band.
-- Right-click a graph node, a `B1–B20` button, or a `MODE` button to switch stereo / M-S mode, filter type, or slope.
+- Right-click a graph node, a `B1–B24` (JSFX: `B1–B20`) button, or a `MODE` button to switch stereo / M-S mode, filter type, or slope.
 - Turn the mouse wheel on a graph node to adjust `Q`.
 - Drag a knob or use the mouse wheel on it to change its value. Double-click a knob to return it to its initial value. In the VST3 version, Alt+click or Shift+double-click opens direct numeric input (a trailing `k` multiplies the value by 1000). In the JSFX version, click the value label below a knob to type a number directly.
 - The `A` / `B` button in the header switches between setting slots A and B. Switching does not send automation notifications to the host. Right-click the button to show a menu that copies the current slot's settings to the other slot.
@@ -89,7 +89,7 @@ In parameter IDs, `bN` is the band number (`1 〜 24` in VST3, `1 〜 20` in JSF
 | `bN_type` | Band N Type | `0=BELL, 1=LSHF, 2=HSHF, 3=HPF, 4=LPF, 5=NTCH, 6=BPF, 7=APF` | Band 1: LSHF, band 12: HSHF, others: BELL | Filter type |
 | `bN_stereo` | Band N Stereo | `0=Stereo, 1=Mid, 2=Side, 3=Left, 4=Right` | `Stereo` | Channels the band processes |
 | `bN_active` | Band N Active | `On` / `Off` | Bands 1-6: on, bands 7-12: off, bands 13-24: on | Band enabled / disabled |
-| `bN_slope` | Band N Slope | VST3: `0=6, 1=12, 2=24, 3=48, 4=18, 5=36 dB/oct`. JSFX: `0=6, 1=12, 2=24, 3=48 dB/oct` | `12 dB/oct` | HPF / LPF slope. Not used for Bell, Shelf, Notch, BPF, or APF |
+| `bN_slope` | Band N Slope | VST3: `0=6, 1=12, 2=24, 3=48, 4=18, 5=36 dB/oct`. JSFX: `0=6, 1=12, 2=24, 3=48 dB/oct` | `12 dB/oct` | HPF / LPF slope (all 6 options) and BPF slope (effective `12 / 24 / 48 dB/oct`). Not used for Bell, Shelf, Notch, or APF |
 | `bN_dyn_rng` | Band N Dyn Range | `±18.0 dB` | `0.0 dB` | Maximum gain change of dynamic EQ |
 | `bN_dyn_thr` | Band N Dyn Thresh | `-48.0 〜 0.0 dB` | `-18.0 dB` | Threshold at which dynamic EQ starts |
 | `bN_dyn_atk` | Band N Dyn Attack | `1.0 〜 100.0 ms` | `10.0 ms` | Dynamic EQ attack time |

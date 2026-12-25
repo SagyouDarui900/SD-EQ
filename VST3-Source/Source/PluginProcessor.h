@@ -56,6 +56,22 @@ public:
     {
         return bands[static_cast<size_t>(bandIdx)].evalMagnitudeSq(freqHz, bp, scaleMul);
     }
+    sd::dsp::SVFBand::EvalCoeffs prepareBandEvalCoeffs(int bandIdx, const sd::dsp::BandParams& bp, float scaleMul) const noexcept
+    {
+        return bands[static_cast<size_t>(bandIdx)].prepareEvalCoeffs(bp, scaleMul);
+    }
+    float getScaleMul() const noexcept
+    {
+        if (!scalePtr) return 1.0f;
+        const float v = scalePtr->load(std::memory_order_relaxed) * 0.01f;
+        return std::isfinite(v) ? std::clamp(v, 0.5f, 2.0f) : 1.0f;
+    }
+    float getOutGainDb() const noexcept
+    {
+        if (!outGainPtr) return 0.0f;
+        const float v = outGainPtr->load(std::memory_order_relaxed);
+        return std::isfinite(v) ? std::clamp(v, -24.0f, 24.0f) : 0.0f;
+    }
     float getBandLiveDynGainDb(int bandIdx) const noexcept
     {
         return bands[static_cast<size_t>(bandIdx)].getLiveDynGainDb();

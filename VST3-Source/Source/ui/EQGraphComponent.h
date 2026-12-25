@@ -25,6 +25,8 @@ public:
         specPostDisp.fill(-72.0f);
     }
 
+    ~EQGraphComponent() override { endDragGestures(); }
+
     void setSelectedBand(int b) noexcept { selectedBand = std::clamp(b, 0, processor.getNumBands() - 1); }
     int getSelectedBand() const noexcept { return selectedBand; }
 
@@ -115,40 +117,57 @@ public:
         // window size.
         const float pianoStripH = showPianoKeys ? std::max(14.0f * sc, 13.0f) : 0.0f;
 
-        // 1. Evaluate EQ Curve
-        const float scaleMul = processor.apvts.getRawParameterValue("scale")->load() * 0.01f;
+        // 1. Evaluate EQ Curve (precompute EvalCoeffs per band & tan(pi*f/sr) per point)
+        const float scaleMul = processor.getScaleMul();
         const bool bypassed = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
         const int numBands = processor.getNumBands();
+        const double sr = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
+        if (sr != cachedSr)
+        {
+            cachedSr = sr;
+            for (int pt = 0; pt <= kPts; ++pt)
+            {
+                const float tn = static_cast<float>(pt) / kPts;
+                const float fEv = 20.0f * std::exp(std::log(1000.0f) * tn);
+                wEvalTan[static_cast<size_t>(pt)] = std::tan(
+                    3.14159265359f * std::min(fEv, static_cast<float>(sr * 0.45)) / static_cast<float>(sr));
+            }
+        }
         bool hasMS = false;
         std::array<sd::dsp::BandParams, SDEQProcessor::kNumBands> bps;
+        std::array<sd::dsp::SVFBand::EvalCoeffs, SDEQProcessor::kNumBands> evalCoeffs {};
         for (int b = 0; b < numBands; ++b)
         {
-            bps[static_cast<size_t>(b)] = processor.getBandParamsSnapshot(b);
-            if (bps[static_cast<size_t>(b)].active && bps[static_cast<size_t>(b)].stereo != sd::dsp::StereoMode::Stereo)
+            const auto bi = static_cast<size_t>(b);
+            bps[bi] = processor.getBandParamsSnapshot(b);
+            if (bps[bi].active && bps[bi].stereo != sd::dsp::StereoMode::Stereo)
                 hasMS = true;
+            if (!bps[bi].active && b != selectedBand)
+                continue;
+            auto bpEval = bps[bi];
+            if (bps[bi].active)
+            {
+                // getBandLiveDynGainDb() is already scaled (dynRange *
+                // scaleMul), while prepareEvalCoeffs() applies scaleMul to
+                // the whole gainDb. Pre-divide the dynamic part so the
+                // evaluated gain is gainDb*scaleMul + dynGainDb.
+                const float dynDbScaled = processor.getBandLiveDynGainDb(b);
+                bpEval.gainDb += dynDbScaled / std::max(0.01f, scaleMul);
+            }
+            evalCoeffs[bi] = processor.prepareBandEvalCoeffs(b, bpEval, scaleMul);
         }
 
         std::array<float, kPts + 1> py1 {}, py2 {}, psy {};
         for (int pt = 0; pt <= kPts; ++pt)
         {
-            const float tn = static_cast<float>(pt) / kPts;
-            const float fEv = 20.0f * std::exp(std::log(1000.0f) * tn);
+            const float wTan = wEvalTan[static_cast<size_t>(pt)];
             float m1 = 1.0f, m2 = 1.0f, msel = 1.0f;
             for (int b = 0; b < numBands; ++b)
             {
-                const auto& bp = bps[static_cast<size_t>(b)];
+                const auto bi = static_cast<size_t>(b);
+                const auto& bp = bps[bi];
                 if (!bp.active && b != selectedBand) continue;
-                auto bpEval = bp;
-                if (bp.active)
-                {
-                    // getBandLiveDynGainDb() is already scaled (dynRange *
-                    // scaleMul), while evalMagnitudeSq() applies scaleMul to
-                    // the whole gainDb. Pre-divide the dynamic part so the
-                    // evaluated gain is gainDb*scaleMul + dynGainDb.
-                    const float dynDbScaled = processor.getBandLiveDynGainDb(b);
-                    bpEval.gainDb += dynDbScaled / std::max(0.01f, scaleMul);
-                }
-                const float msq = processor.evalBandMagnitudeSq(b, fEv, scaleMul, bpEval);
+                const float msq = sd::dsp::SVFBand::evalMagnitudeSqPrepared(evalCoeffs[bi], wTan);
                 if (bp.active)
                 {
                     if (bp.stereo == sd::dsp::StereoMode::Stereo) { m1 *= msq; m2 *= msq; }
@@ -498,6 +517,7 @@ public:
             dragStartFreq = bp.freqHz;
             dragStartGain = bp.gainDb;
             dragStartQNorm = std::log(std::max(0.2f, bp.q) / 0.2f) / std::log(60.0f);
+            beginDragGestures(hit, static_cast<int>(bp.type) >= 3);
         }
         else if (e.getNumberOfClicks() >= 2)
         {
@@ -528,10 +548,19 @@ public:
                     if (peak > 0.0f) nf = peak;
                     ng = 0.0f;
                 }
-                setBandParam(target, "freq", nf);
-                setBandParam(target, "gain", ng);
-                setBandParam(target, "type", 0.0f);
-                setBandParam(target, "active", 1.0f);
+                const auto prefix = "b" + juce::String(target + 1) + "_";
+                auto* pFreq = processor.apvts.getParameter(prefix + "freq");
+                auto* pGain = processor.apvts.getParameter(prefix + "gain");
+                auto* pType = processor.apvts.getParameter(prefix + "type");
+                auto* pAct  = processor.apvts.getParameter(prefix + "active");
+                for (auto* p : { pFreq, pGain, pType, pAct })
+                    if (p != nullptr) p->beginChangeGesture();
+                if (pFreq != nullptr) pFreq->setValueNotifyingHost(pFreq->convertTo0to1(nf));
+                if (pGain != nullptr) pGain->setValueNotifyingHost(pGain->convertTo0to1(ng));
+                if (pType != nullptr) pType->setValueNotifyingHost(pType->convertTo0to1(0.0f));
+                if (pAct  != nullptr) pAct->setValueNotifyingHost(pAct->convertTo0to1(1.0f));
+                for (auto* p : { pFreq, pGain, pType, pAct })
+                    if (p != nullptr) p->endChangeGesture();
                 selectBand(target);
             }
         }
@@ -548,31 +577,36 @@ public:
 
         const float n0 = std::log(std::max(20.0f, dragStartFreq) / 20.0f) / std::log(1000.0f);
         const float nNew = std::clamp(n0 + (dx / gw) * fine, 0.0f, 1.0f);
-        setBandParam(dragBand, "freq", 20.0f * std::exp(std::log(1000.0f) * nNew));
+        setBandParamNoGesture(dragBand, "freq", 20.0f * std::exp(std::log(1000.0f) * nNew));
 
         const int ty = static_cast<int>(processor.getBandParamsSnapshot(dragBand).type);
         if (ty >= 3)
         {
             const float nq = std::clamp(dragStartQNorm + (dy / 150.0f) * fine, 0.0f, 1.0f);
-            setBandParam(dragBand, "q", 0.2f * std::exp(std::log(60.0f) * nq));
+            setBandParamNoGesture(dragBand, "q", 0.2f * std::exp(std::log(60.0f) * nq));
         }
         else
         {
             // Node y is the scaled gain, so divide the drag delta by the
             // scale to keep the node under the cursor.
-            const float scaleMul = std::max(0.01f, processor.apvts.getRawParameterValue("scale")->load() * 0.01f);
-            setBandParam(dragBand, "gain", std::clamp(dragStartGain + (dy / gh) * (2.0f * displayRangeDb) * fine / scaleMul, -18.0f, 18.0f));
+            const float scaleMul = std::max(0.01f, processor.getScaleMul());
+            setBandParamNoGesture(dragBand, "gain", std::clamp(dragStartGain + (dy / gh) * (2.0f * displayRangeDb) * fine / scaleMul, -18.0f, 18.0f));
         }
         if (onParameterEdited) onParameterEdited();
     }
 
-    void mouseUp(const juce::MouseEvent&) override { dragBand = -1; }
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        endDragGestures();
+        dragBand = -1;
+    }
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
         const auto inner = innerBounds();
         const int hit = findNearestBand(e.position, inner.getX(), inner.getY(), inner.getWidth(), inner.getHeight(), hitRadius());
         if (hit >= 0) selectBand(hit);
+        selectedBand = std::clamp(selectedBand, 0, processor.getNumBands() - 1);
         const float step = wheel.deltaY * (e.mods.isShiftDown() ? 0.03f : 0.12f);
         const float curQ = processor.getBandParamsSnapshot(selectedBand).q;
         const float nq = std::clamp(std::log(std::max(0.2f, curQ) / 0.2f) / std::log(60.0f) + step, 0.0f, 1.0f);
@@ -609,10 +643,42 @@ private:
         if (onBandSelected) onBandSelected(b);
     }
 
-    void setBandParam(int b, const juce::String& suffix, float rawVal)
+    void beginDragGestures(int b, bool editQ)
+    {
+        endDragGestures();
+        const auto prefix = "b" + juce::String(b + 1) + "_";
+        if (auto* p = processor.apvts.getParameter(prefix + "freq"))
+        {
+            p->beginChangeGesture();
+            dragFreqParam = p;
+        }
+        if (auto* p = processor.apvts.getParameter(prefix + (editQ ? "q" : "gain")))
+        {
+            p->beginChangeGesture();
+            dragYParam = p;
+        }
+    }
+
+    void endDragGestures()
+    {
+        if (dragFreqParam != nullptr) { dragFreqParam->endChangeGesture(); dragFreqParam = nullptr; }
+        if (dragYParam != nullptr) { dragYParam->endChangeGesture(); dragYParam = nullptr; }
+    }
+
+    void setBandParamNoGesture(int b, const juce::String& suffix, float rawVal)
     {
         if (auto* p = processor.apvts.getParameter("b" + juce::String(b + 1) + "_" + suffix))
             p->setValueNotifyingHost(p->convertTo0to1(rawVal));
+    }
+
+    void setBandParam(int b, const juce::String& suffix, float rawVal)
+    {
+        if (auto* p = processor.apvts.getParameter("b" + juce::String(b + 1) + "_" + suffix))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(p->convertTo0to1(rawVal));
+            p->endChangeGesture();
+        }
     }
 
     void toggleBandBool(int b, const juce::String& suffix)
@@ -627,7 +693,7 @@ private:
         int best = -1;
         float bestD = maxDist;
         const float ly0 = dbToY(0.0f, gy, gh);
-        const float scaleMul = processor.apvts.getRawParameterValue("scale")->load() * 0.01f;
+        const float scaleMul = processor.getScaleMul();
         const int numBands = processor.getNumBands();
         for (int b = 0; b < numBands; ++b)
         {
@@ -652,9 +718,18 @@ private:
         for (int i = 0; i < 8; ++i) tm.addItem(10 + i, tyNames[i], true, static_cast<int>(bp.type) == i);
         m.addSubMenu("Filter Type", tm);
         juce::PopupMenu sm;
+        const bool isBp = (bp.type == sd::dsp::FilterType::BandPass);
         const int slOrder[6] = { 0, 1, 4, 2, 5, 3 };
         const char* slNames[6] = { "6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct" };
-        for (int i = 0; i < 6; ++i) sm.addItem(20 + slOrder[i], slNames[i], true, static_cast<int>(bp.slope) == slOrder[i]);
+        const int curSl = static_cast<int>(bp.slope);
+        const int effBpSl = (curSl == 0 || curSl == 4) ? 1 : (curSl == 5 ? 2 : curSl);
+        for (int i = 0; i < 6; ++i)
+        {
+            const int sl = slOrder[i];
+            const bool itemEnabled = !isBp || (sl == 1 || sl == 2 || sl == 3);
+            const bool ticked = isBp ? (effBpSl == sl) : (curSl == sl);
+            sm.addItem(20 + sl, slNames[i], itemEnabled, ticked);
+        }
         m.addSubMenu("Slope", sm);
         m.addSeparator();
         m.addItem(30, "Band Active", true, bp.active);
@@ -714,7 +789,10 @@ private:
     juce::dsp::FFT fft;
     std::array<float, kFftSize> window {}, preRing {}, postRing {};
     std::array<float, kFftSize * 2> fftData {};
-    std::array<float, kPts + 1> specPreDisp {}, specPostDisp {};
+    std::array<float, kPts + 1> specPreDisp {}, specPostDisp {}, wEvalTan {};
+    double cachedSr = 0.0;
+    juce::RangedAudioParameter* dragFreqParam = nullptr;
+    juce::RangedAudioParameter* dragYParam = nullptr;
     int selectedBand = 0, dragBand = -1, tiltMode = 1;
     bool showPre = true, freeze = false, showPianoKeys = false;
     float displayRangeDb = 18.0f; // graph display range (+/- dB)

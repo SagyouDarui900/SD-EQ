@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SD_EQ VERSION 1.2.0)
+project(SD_EQ VERSION 1.2.1)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,7 +12,7 @@ add_subdirectory(JUCE)
 option(SD_EQ_COPY_PLUGIN_AFTER_BUILD "Copy the VST3 to the system VST3 folder after building" ON)
 
 juce_add_plugin(SD_EQ
-    VERSION 1.2.0
+    VERSION 1.2.1
     COMPANY_NAME "SD-Audio"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE

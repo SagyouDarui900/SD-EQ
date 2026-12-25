@@ -476,7 +476,7 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
     const bool bypassed   = hostBypassed || bypassPtr->load(std::memory_order_relaxed) > 0.5f;
     const bool soloOn     = soloPtr->load(std::memory_order_relaxed) > 0.5f;
     const bool autoGainOn = autoGainPtr->load(std::memory_order_relaxed) > 0.5f;
-    const float scaleMul  = finiteOr(scalePtr->load(std::memory_order_relaxed) * 0.01f, 1.0f, 0.5f, 2.0f);
+    const float scaleMul  = getScaleMul();
     const int charMode    = finiteIntOr(charModePtr->load(std::memory_order_relaxed), 0, 0, 2);
     const int numBands    = getNumBands();
 
@@ -551,7 +551,7 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
     // out_gain is guarded the same way as the band parameters; the Auto
     // Gain contribution is guarded by the sum check so a non-finite
     // cached value can never silence the output.
-    const float outDb = finiteOr(outGainPtr->load(std::memory_order_relaxed), 0.0f, -24.0f, 24.0f) + agDb;
+    const float outDb = getOutGainDb() + agDb;
     const float outTarget = std::isfinite(outDb) ? juce::Decibels::decibelsToGain(outDb) : 1.0f;
     charStage.setMode(charMode);
 
@@ -722,8 +722,6 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
     }
 
     specWritePos.store(wp, std::memory_order_relaxed);
-    if (mainCh == 1 && chR == nullptr && buffer.getNumChannels() >= 2)
-        buffer.copyFrom(1, 0, buffer, 0, 0, numSamples);
     peakL.store(pkL, std::memory_order_relaxed);
     peakR.store(pkR, std::memory_order_relaxed);
     deltaMidDb.store(preMEnv > 1e-10f ? 10.0f * std::log10(std::max(1e-10f, postMEnv) / preMEnv) : 0.0f, std::memory_order_relaxed);

@@ -613,7 +613,8 @@ private:
     }
 
     double sr = 48000.0;
-    juce::SmoothedValue<float> freqS, gainS, qS;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> freqS, qS;
+    juce::SmoothedValue<float> gainS;
     FilterType type = FilterType::Bell;
     StereoMode stereo = StereoMode::Stereo;
     FilterSlope slope = FilterSlope::dB12;

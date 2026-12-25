@@ -2,6 +2,7 @@
 VST3-Source/JUCE/
 VST3-Source/build/
 build/
+build-*/
 
 # IDE & OS files
 .vs/

@@ -160,7 +160,9 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
         if (auto* param = processor.apvts.getParameter("char_mode"))
         {
             const int cur = finiteInt(processor.apvts.getRawParameterValue("char_mode")->load(), 0, 0, 2);
+            param->beginChangeGesture();
             param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>((cur + 1) % 3)));
+            param->endChangeGesture();
             updateControlStates();
         }
     };
@@ -233,11 +235,27 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
         const auto id = "b" + juce::String(selectedBand + 1) + "_slope";
         if (auto* param = processor.apvts.getParameter(id))
         {
-            static const int order[6] = { 0, 1, 4, 2, 5, 3 };
+            const int ty = static_cast<int>(processor.getBandParamsSnapshot(selectedBand).type);
             const int cur = finiteInt(processor.apvts.getRawParameterValue(id)->load(), 1, 0, 5);
-            int idx = 0;
-            for (int k = 0; k < 6; ++k) if (order[k] == cur) { idx = k; break; }
-            param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(order[(idx + 1) % 6])));
+            int next = 1;
+            if (ty == 6) // BandPass supports 12 / 24 / 48 dB/oct effective slopes
+            {
+                static const int bpOrder[3] = { 1, 2, 3 };
+                const int eff = (cur == 0 || cur == 4) ? 1 : (cur == 5 ? 2 : cur);
+                int idx = 0;
+                for (int k = 0; k < 3; ++k) if (bpOrder[k] == eff) { idx = k; break; }
+                next = bpOrder[(idx + 1) % 3];
+            }
+            else
+            {
+                static const int order[6] = { 0, 1, 4, 2, 5, 3 };
+                int idx = 0;
+                for (int k = 0; k < 6; ++k) if (order[k] == cur) { idx = k; break; }
+                next = order[(idx + 1) % 6];
+            }
+            param->beginChangeGesture();
+            param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(next)));
+            param->endChangeGesture();
             updateControlStates();
         }
     };
@@ -252,7 +270,9 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
             const auto id = "b" + juce::String(selectedBand + 1) + "_type";
             if (auto* param = processor.apvts.getParameter(id))
             {
+                param->beginChangeGesture();
                 param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(i)));
+                param->endChangeGesture();
                 updateControlStates();
             }
         };
@@ -270,7 +290,9 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
         if (auto* param = processor.apvts.getParameter(id))
         {
             const int cur = finiteInt(processor.apvts.getRawParameterValue(id)->load(), 0, 0, 4);
+            param->beginChangeGesture();
             param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>((cur + 1) % 5)));
+            param->endChangeGesture();
             updateControlStates();
         }
     };
@@ -285,7 +307,11 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     {
         const auto id = "b" + juce::String(selectedBand + 1) + "_gain";
         if (auto* param = processor.apvts.getParameter(id))
+        {
+            param->beginChangeGesture();
             param->setValueNotifyingHost(param->convertTo0to1(0.0f));
+            param->endChangeGesture();
+        }
         updateControlStates();
     };
 
@@ -486,8 +512,11 @@ void SDEQEditor::updateControlStates()
     const bool slpAvail = (ty == 3 || ty == 4 || ty == 6);
     slopeBtn.setEnabled(slpAvail);
     static const char* slNames[6] = { "6 dB", "12 dB", "24 dB", "48 dB", "18 dB", "36 dB" };
-    setTextIfChanged(slopeBtn, slNames[std::clamp(static_cast<int>(bp.slope), 0, 5)]);
-    slopeBtn.setToggleState(slpAvail && static_cast<int>(bp.slope) > 0, juce::dontSendNotification);
+    int slIdx = std::clamp(static_cast<int>(bp.slope), 0, 5);
+    if (ty == 6)
+        slIdx = (slIdx == 0 || slIdx == 4) ? 1 : (slIdx == 5 ? 2 : slIdx);
+    setTextIfChanged(slopeBtn, slNames[slIdx]);
+    slopeBtn.setToggleState(slpAvail && slIdx > 0, juce::dontSendNotification);
 
     for (int i = 0; i < 8; ++i)
         typeBtns[static_cast<size_t>(i)].setToggleState(ty == i, juce::dontSendNotification);
@@ -541,7 +570,11 @@ void SDEQEditor::showModeMenu(juce::Component* target)
         if (res >= 1 && res <= 5)
         {
             if (auto* param = processor.apvts.getParameter("b" + juce::String(selectedBand + 1) + "_stereo"))
+            {
+                param->beginChangeGesture();
                 param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(res - 1)));
+                param->endChangeGesture();
+            }
             updateControlStates();
             repaint();
         }
@@ -564,12 +597,20 @@ void SDEQEditor::showScMenu(juce::Component* target)
         if (res == 1 || res == 2)
         {
             if (auto* param = processor.apvts.getParameter("b" + juce::String(selectedBand + 1) + "_ext_sc"))
+            {
+                param->beginChangeGesture();
                 param->setValueNotifyingHost(res == 2 ? 1.0f : 0.0f);
+                param->endChangeGesture();
+            }
         }
         else if (res >= 10 && res <= 15)
         {
             if (auto* param = processor.apvts.getParameter("b" + juce::String(selectedBand + 1) + "_sc_flt"))
+            {
+                param->beginChangeGesture();
                 param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(res - 10)));
+                param->endChangeGesture();
+            }
         }
         updateControlStates();
         repaint();
@@ -1154,8 +1195,8 @@ void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
     drawKnobLabels(dynThrKnob, "DYN THR", juce::String(std::abs(bp.dynThreshDb) < 0.5f ? 0.0f : bp.dynThreshDb, 0) + " dB");
     drawKnobLabels(atkKnob,    "ATK",     juce::String(bp.dynAttackMs, 0) + " ms");
     drawKnobLabels(relKnob,    "REL",     juce::String(bp.dynReleaseMs, 0) + " ms");
-    const float outDb = processor.apvts.getRawParameterValue("out_gain")->load();
-    const float sclPct = processor.apvts.getRawParameterValue("scale")->load();
+    const float outDb = processor.getOutGainDb();
+    const float sclPct = processor.getScaleMul() * 100.0f;
     drawKnobLabels(outKnob,   "OUT",   signedDb(outDb));
     drawKnobLabels(scaleKnob, "SCALE", juce::String(sclPct, 0) + " %");
 }
