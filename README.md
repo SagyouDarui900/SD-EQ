@@ -7,7 +7,7 @@ SD-EQ は、REAPER 用 JSFX と VST3 の両方で動作するパラメトリッ�
 - **フォーマット**: JSFX、VST3
 - **対応 OS**: Windows（VST3 のビルドと配布バイナリ）、REAPER が動作する環境（JSFX）
 - **フレームワーク**: JUCE 8（VST3）、C++20
-- **バージョン**: 1.2.1
+- **バージョン**: 1.2.2
 - **ライセンス**: MIT License（本体ソースコード）。JUCE 8 でビルドした VST3 バイナリには AGPLv3 の条件が適用されます（「ライセンス」を参照）。
 
 ## 主な機能
@@ -106,7 +106,7 @@ ZIP 版（手動配置）:
 | `bypass` | Bypass | `オン` / `オフ` | `オフ` | プラグイン全体のバイパス |
 | `band_solo` | Band Solo | `オン` / `オフ` | `オフ` | 選択中バンドだけを聴くソロ |
 | `auto_gain` | Auto Gain | `オン` / `オフ` | `オフ` | EQ による音量変化の自動補償 |
-| `char_mode` | Character Mode | `0=CLN、1=SBT、2=WRM` | `CLN` | 音色のキャラクターモード（VST3 のみ） |
+| `char_mode` | Character Mode | `0=CLN、1=SBT、2=WRM` | `CLN` | 音色のキャラクターモード（VST3 のみ。`SBT` / `WRM` のときはバイパス中も履歴維持のため内部処理・CPU 消費を継続します） |
 | `num_bands` | Number of Bands | `1 〜 24`（JSFX は `1 〜 20`） | `6` | 処理するバンド数 |
 
 ## プリセット一覧

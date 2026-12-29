@@ -7,7 +7,7 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 - **Format**: JSFX, VST3
 - **Supported OS**: Windows (VST3 build and distributed binary), any environment where REAPER runs (JSFX)
 - **Framework**: JUCE 8 (VST3), C++20
-- **Version**: 1.2.1
+- **Version**: 1.2.2
 - **License**: Source code under the MIT License. The VST3 binary built with JUCE 8 is subject to the AGPLv3 terms (see "License").
 
 ## Features
@@ -106,7 +106,7 @@ In parameter IDs, `bN` is the band number (`1 〜 24` in VST3, `1 〜 20` in JSF
 | `bypass` | Bypass | `On` / `Off` | `Off` | Bypass for the whole plugin |
 | `band_solo` | Band Solo | `On` / `Off` | `Off` | Solo that plays only the selected band |
 | `auto_gain` | Auto Gain | `On` / `Off` | `Off` | Automatic compensation for EQ volume changes |
-| `char_mode` | Character Mode | `0=CLN, 1=SBT, 2=WRM` | `CLN` | Character mode for tone (VST3 only) |
+| `char_mode` | Character Mode | `0=CLN, 1=SBT, 2=WRM` | `CLN` | Character mode for tone (VST3 only; when `SBT` / `WRM`, internal EQ processing continues while bypassed to keep filter history seamless) |
 | `num_bands` | Number of Bands | `1 〜 24` (`1 〜 20` in JSFX) | `6` | Number of bands processed |
 
 ## Factory Presets

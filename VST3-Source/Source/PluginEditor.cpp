@@ -5,19 +5,19 @@ namespace
 {
 // One layout source for paint() and resized(): all positions are virtual
 // coordinates on an 860x515 canvas, scaled by sc and shifted by ox/oy.
-// The canvas matches the window size, so ox/oy are 0 at the default size.
+// Left sidebar is removed: top bar spans full width, EQ graph is 694x226,
+// right ENV/METER column is 124x226, and the three lower columns are 272 px each.
 struct Layout
 {
     float sc = 1.0f, ox = 0.0f, oy = 0.0f;
-    float sidebarW = sd::ui::kSidebarW, mainX = 164.0f, mainW = 696.0f;
-    float c1x = 178.0f, c2x = 403.0f, c3x = 628.0f, colW = 218.0f;
-    float headerY = 6.0f, headerH = 16.0f;
-    float graphX = 178.0f, graphY = 28.0f, graphW = 536.0f, graphH = 232.0f;
-    float meterX = 728.0f, meterW = 118.0f;
+    float c1x = 14.0f, c2x = 294.0f, c3x = 574.0f, colW = 272.0f;
+    float headerY = 6.0f, headerH = 20.0f;
+    float graphX = 14.0f, graphY = 36.0f, graphW = 694.0f, graphH = 226.0f;
+    float meterX = 722.0f, meterW = 124.0f;
     float dividerY = 268.0f, colHeaderY = 276.0f, colHeaderH = sd::ui::kHeaderBandH, controlsTop = 300.0f;
-    float knobTopY = 336.0f, knobBotY = 410.0f;
+    float knobTopY = 338.0f, knobBotY = 412.0f;
     float bottomBtnY = 480.0f;
-    float kr2 = 22.0f, kr3 = 17.5f;
+    float kr2 = 22.0f, kr3 = 18.0f;
 };
 
 Layout computeLayout(int width, int height)
@@ -26,26 +26,95 @@ Layout computeLayout(int width, int height)
     l.sc = std::min(width / 860.0f, height / 515.0f);
     l.ox = (width - 860.0f * l.sc) * 0.5f;
     l.oy = (height - 515.0f * l.sc) * 0.5f;
-    l.sidebarW *= l.sc; l.mainX = l.ox + l.sidebarW; l.mainW *= l.sc;
-    l.c1x = l.mainX + 14.0f * l.sc;
-    l.colW *= l.sc;
-    l.c2x = l.c1x + l.colW + 7.0f * l.sc;
-    l.c3x = l.c2x + l.colW + 7.0f * l.sc;
+    l.c1x = l.ox + 14.0f * l.sc;
+    l.colW = 272.0f * l.sc;
+    l.c2x = l.c1x + l.colW + 8.0f * l.sc;
+    l.c3x = l.c2x + l.colW + 8.0f * l.sc;
     l.headerY = l.oy + 6.0f * l.sc;
-    // D4 (priority 4): the header row height is floored so the 10.5f
-    // minimum font fits the badge / buttons / combo at small sizes
-    // (16*sc would be 11.9 px at the minimum size).
-    l.headerH = std::max(16.0f * l.sc, 14.0f);
-    l.graphX = l.c1x; l.graphY = l.oy + 28.0f * l.sc; l.graphW *= l.sc; l.graphH *= l.sc;
-    l.meterX = l.graphX + l.graphW + 14.0f * l.sc; l.meterW *= l.sc;
+    l.headerH = std::max(20.0f * l.sc, 16.0f);
+    l.graphX = l.c1x;
+    l.graphY = l.oy + 36.0f * l.sc;
+    l.graphW = 694.0f * l.sc;
+    l.graphH = 226.0f * l.sc;
+    l.meterX = l.ox + 722.0f * l.sc;
+    l.meterW = 124.0f * l.sc;
     l.dividerY = l.oy + 268.0f * l.sc;
-    l.colHeaderY = l.oy + 276.0f * l.sc; l.colHeaderH *= l.sc;
+    l.colHeaderY = l.oy + 276.0f * l.sc;
+    l.colHeaderH *= l.sc;
     l.controlsTop = l.oy + 300.0f * l.sc;
-    l.knobTopY = l.oy + 336.0f * l.sc;
-    l.knobBotY = l.oy + 410.0f * l.sc;
+    l.knobTopY = l.oy + 338.0f * l.sc;
+    l.knobBotY = l.oy + 412.0f * l.sc;
     l.bottomBtnY = l.oy + 480.0f * l.sc;
-    l.kr2 *= l.sc; l.kr3 *= l.sc;
+    l.kr2 *= l.sc;
+    l.kr3 *= l.sc;
     return l;
+}
+
+// Column 1 integrated status pill rectangle (inside the Column 1 header band).
+juce::Rectangle<float> statusPillRect(const Layout& L)
+{
+    const float sc = L.sc;
+    const float pw = 108.0f * sc;
+    const float ph = std::min(14.0f * sc, L.colHeaderH - 2.0f * sc);
+    const float px = L.c1x + L.colW - pw - 6.0f * sc;
+    const float py = L.colHeaderY + (L.colHeaderH - ph) * 0.5f;
+    return { px, py, pw, ph };
+}
+
+// Single-source version string derived from CMakeLists.txt via JUCE macro (P1-3).
+juce::String versionBadgeText()
+{
+#ifdef JucePlugin_VersionString
+    return "v" + juce::String(JucePlugin_VersionString);
+#else
+    return "v0.0.0";
+#endif
+}
+
+// Strict direct numeric entry parser (P1-2).
+// Accepts optional leading +/- (at most 1), digits with at most 1 decimal point,
+// and an optional trailing k/K multiplier (x1000). Rejects strings like "1.2.3",
+// "--5", "abc", or "k".
+bool parseNumericValue(juce::String text, double& outValue)
+{
+    text = text.trim();
+    if (text.isEmpty())
+        return false;
+
+    double mul = 1.0;
+    if (text.endsWithIgnoreCase("k"))
+    {
+        mul = 1000.0;
+        text = text.dropLastCharacters(1).trim();
+        if (text.isEmpty())
+            return false;
+    }
+
+    int idx = 0;
+    const int len = text.length();
+    if (text[idx] == '+' || text[idx] == '-')
+        ++idx;
+
+    int digits = 0;
+    int dots = 0;
+    for (; idx < len; ++idx)
+    {
+        const juce::juce_wchar c = text[idx];
+        if (c >= '0' && c <= '9')
+            ++digits;
+        else if (c == '.' && dots == 0)
+            ++dots;
+        else
+            return false;
+    }
+    if (digits == 0)
+        return false;
+
+    const double v = text.getDoubleValue() * mul;
+    if (!std::isfinite(v))
+        return false;
+    outValue = v;
+    return true;
 }
 
 // Signed one-decimal dB readout; values that round to zero never show "-0.0".
@@ -100,11 +169,16 @@ KnobLabelRects knobLabelRects(const juce::Slider& k, float sc, const sd::ui::Ret
              { cx - w * 0.5f, b.getBottom() + 6.5f * sc - valH * 0.5f, w, valH } };
 }
 
-void initRotary(juce::Slider& s, juce::Component& parent)
+void initRotary(juce::Slider& s, juce::Component& parent, bool bipolar = false)
 {
     s.setSliderStyle(juce::Slider::RotaryVerticalDrag);
     s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     s.setRotaryParameters(sd::ui::kKnobStartAngle, sd::ui::kKnobEndAngle, true);
+    if (bipolar)
+    {
+        s.getProperties().set("bipolar", true);
+        s.getProperties().set("bipolarCenter", 0.5);
+    }
     parent.addAndMakeVisible(s);
 }
 
@@ -280,7 +354,7 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
 
     // Column 2: Band Shape Knobs + Mode + Solo + Zero
     initRotary(freqKnob, *this);
-    initRotary(gainKnob, *this);
+    initRotary(gainKnob, *this, true); // bipolar (+/-18 dB)
     initRotary(qKnob, *this);
 
     initCapBtn(modeBtn, *this, false, false);
@@ -316,11 +390,11 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     };
 
     // Column 3: Dyn & Output Knobs + SC/Auto + Bypass/Reset
-    initRotary(dynRngKnob, *this);
+    initRotary(dynRngKnob, *this, true); // bipolar (+/-18 dB)
     initRotary(dynThrKnob, *this);
     initRotary(atkKnob, *this);
     initRotary(relKnob, *this);
-    initRotary(outKnob, *this);
+    initRotary(outKnob, *this, true);    // bipolar (+/-24 dB)
     initRotary(scaleKnob, *this);
 
     initCapBtn(scBtn, *this, false, true);
@@ -459,19 +533,11 @@ void SDEQEditor::hideNumericEntry(bool commit)
     numericTarget = nullptr;
     if (commit)
     {
-        // Accept plain numbers and a trailing k/K (x1000, for frequency).
-        auto text = numericEditor.getText().trim();
-        double mul = 1.0;
-        if (text.endsWithIgnoreCase("k"))
-        {
-            mul = 1000.0;
-            text = text.dropLastCharacters(1).trim();
-        }
-        const auto cleaned = text.retainCharacters("-+0123456789.");
-        if (cleaned.isNotEmpty() && cleaned.containsAnyOf("0123456789"))
+        double parsed = 0.0;
+        if (parseNumericValue(numericEditor.getText(), parsed))
         {
             numericCommitting = true;
-            knob->setValue(cleaned.getDoubleValue() * mul, juce::sendNotificationSync);
+            knob->setValue(parsed, juce::sendNotificationSync);
             numericCommitting = false;
         }
     }
@@ -719,262 +785,102 @@ void SDEQEditor::buildStaticCache(float renderScale)
 
 void SDEQEditor::drawStaticLayer(juce::Graphics& g)
 {
+    namespace ui = sd::ui;
     const auto& pal = lnf.palette();
     const Layout L = computeLayout(getWidth(), getHeight());
     const float sc = L.sc;
     const float ox = L.ox, oy = L.oy;
-    const float sbW = L.sidebarW, mainX = L.mainX, mainW = L.mainW;
     const float colW = L.colW;
     const float c1x = L.c1x, c2x = L.c2x, c3x = L.c3x;
+    const float gx = L.graphX, gy = L.graphY, gw = L.graphW, gh = L.graphH;
+    const float mx = L.meterX, my = gy, mw = L.meterW, mh = gh;
+    const float subW = ui::strokeWidth(ui::kLineSub, sc);
+    const float midW = ui::strokeWidth(ui::kLineMid, sc);
 
     g.fillAll(pal.baseBg);
 
-    // Left Orange Sidebar
-    g.setColour(pal.sidebarBg);
-    g.fillRect(ox, oy, sbW, 515.0f * sc);
-    // Sidebar boundary: a textMain line with a mainAccent via at each end.
-    g.setColour(pal.textMain);
-    g.fillRect(mainX - 2.0f * sc, oy, 2.0f * sc, 515.0f * sc);
-    g.setColour(pal.mainAccent);
-    g.fillEllipse(mainX - 2.8f * sc, oy + 2.2f * sc, 3.6f * sc, 3.6f * sc);
-    g.fillEllipse(mainX - 2.8f * sc, oy + 509.2f * sc, 3.6f * sc, 3.6f * sc);
-
-    // Dense decoration in the sidebar zone between the status pill (ends
-    // 234) and the SD-AUDIO label (448): a 5-cell diagonal honeycomb
-    // rosette (uniform R, strict lattice pitch), a double parallel 45-degree
-    // frame around its top/right, a corner gusset, parallel bus traces
-    // below, and a fading via array at the lower right.
+    // --- Top Bar (y = 6..26, full width, no left honeycomb) ---
     {
-        namespace ui = sd::ui;
-        auto pt = [&](float x, float y) { return juce::Point<float>(ox + x * sc, oy + y * sc); };
-
-        // Rosette: R = 12, gap = 2.2, centre distance d = sqrt(3)*R + gap.
-        // Diagonal neighbours step by (d*cos30, d*sin30) = (19.90, 11.49).
-        const float hexR = 12.0f * sc;
-        const float cellD = std::sqrt(3.0f) * hexR + 2.2f * sc;
-        const float stepX = cellD * 0.8660254f, stepY = cellD * 0.5f;
-        const float baseX = ox + 40.0f * sc, baseY = oy + 288.0f * sc;
-        const float midW = ui::strokeWidth(ui::kLineMid, sc);
-        const float subW = ui::strokeWidth(ui::kLineSub, sc);
-        const float mainLineW = ui::strokeWidth(ui::kLineMain, sc);
-        for (int i = 0; i < 5; ++i)
-        {
-            const float cx = baseX + stepX * static_cast<float>(i);
-            const float cy = baseY + stepY * static_cast<float>(i);
-            // D3 (priority 20): standard cells only -- the former dark
-            // cells (i = 0, 2, 4) become accent cells (subDecor fill);
-            // no headerBandBg fill remains.
-            ui::drawHoneycombCellStandard(g, cx, cy, hexR, i == 0 || i == 2 || i == 4,
-                                          midW, 3.0f * sc, subW);
-        }
-
-        // Double parallel frame over the top and right of the rosette.
-        // Main line kLineMain, auxiliary kLineSub offset 3.5 px inside;
-        // corner shifts use tan(22.5 deg) so the perpendicular spacing is
-        // identical on every segment. The horizontal and vertical runs are
-        // pixel-snapped for their actual scaled width, and the 45-degree
-        // endpoints are derived from the snapped runs so dx == dy holds.
-        const float off = 3.5f * sc;
-        const float shift = ui::kTan22_5 * off;
-        const float frameTop = ui::snapForWidth(oy + 266.0f * sc, mainLineW);
-        const float frameRight = ui::snapForWidth(ox + 144.0f * sc, mainLineW);
-        const float bendTopX = ox + 126.0f * sc;
-        const float bendTopY = frameTop + (frameRight - bendTopX);
-        const float endX = ox + 132.0f * sc, endY = oy + 360.0f * sc;
-        const float bendBotY = endY - (frameRight - endX);
-        ui::strokePolyline(g,
-            { { ox + 18.0f * sc, frameTop },
-              { bendTopX, frameTop },
-              { frameRight, bendTopY },
-              { frameRight, bendBotY },
-              { endX, endY } },
-            pal.textInverted, mainLineW);
-        const float auxTop = ui::snapForWidth(frameTop + off, subW);
-        const float auxRight = ui::snapForWidth(frameRight - off, subW);
-        const float auxBendTopY = auxTop + (auxRight - (bendTopX - shift));
-        const float auxEndX = endX - shift, auxEndY = endY - off;
-        const float auxBendBotY = auxEndY - (auxRight - auxEndX);
-        ui::strokePolyline(g,
-            { { ox + 18.0f * sc, auxTop },
-              { bendTopX - shift, auxTop },
-              { auxRight, auxBendTopY },
-              { auxRight, auxBendBotY },
-              { auxEndX, auxEndY } },
-            pal.subDecor, subW);
-        ui::drawVia(g, ox + 18.0f * sc, frameTop, 5.0f * sc, pal.textInverted);
-        ui::drawVia(g, endX, endY, 5.0f * sc, pal.textInverted);
-
-        // Corner gusset in the pocket right of the frame's 45-degree bend.
-        ui::drawCornerGusset(g, pt(146.0f, 264.0f), 14.0f * sc, 1.0f, 1.0f,
-                             pal.textInverted, subW, true, 3.0f * sc, subW);
-
-        // Parallel bus traces below the rosette (kLineMain + kLineSub,
-        // 3.5 px apart). Each 45-degree end is derived from the snapped
-        // horizontal run so the bend keeps dx == dy.
-        const float bus1Y = ui::snapForWidth(oy + 378.0f * sc, mainLineW);
-        const float bus1EndY = bus1Y + 12.0f * sc;
-        ui::strokePolyline(g,
-            { { ox + 18.0f * sc, bus1Y }, { ox + 96.0f * sc, bus1Y },
-              { ox + 108.0f * sc, bus1EndY } },
-            pal.textInverted, mainLineW);
-        const float auxBus1Y = ui::snapForWidth(bus1Y + off, subW);
-        ui::strokePolyline(g,
-            { { ox + 18.0f * sc, auxBus1Y },
-              { ox + 96.0f * sc - shift, auxBus1Y },
-              { ox + 108.0f * sc - shift, auxBus1Y + 12.0f * sc } },
-            pal.subDecor, subW);
-        ui::drawVia(g, ox + 108.0f * sc, bus1EndY, 5.0f * sc, pal.textInverted);
-
-        const float bus2Y = ui::snapForWidth(oy + 404.0f * sc, mainLineW);
-        const float bus2EndY = bus2Y + 12.0f * sc;
-        ui::strokePolyline(g,
-            { { ox + 18.0f * sc, bus2Y }, { ox + 76.0f * sc, bus2Y },
-              { ox + 88.0f * sc, bus2EndY } },
-            pal.textInverted, mainLineW);
-        const float auxBus2Y = ui::snapForWidth(bus2Y + off, subW);
-        ui::strokePolyline(g,
-            { { ox + 18.0f * sc, auxBus2Y },
-              { ox + 76.0f * sc - shift, auxBus2Y },
-              { ox + 88.0f * sc - shift, auxBus2Y + 12.0f * sc } },
-            pal.subDecor, subW);
-        ui::drawVia(g, ox + 88.0f * sc, bus2EndY, 5.0f * sc, pal.textInverted);
-
-        // Small gusset in the lower-left corner of the decoration zone.
-        ui::drawCornerGusset(g, pt(18.0f, 444.0f), 14.0f * sc, 1.0f, -1.0f,
-                             pal.subDecor, subW, true, 3.0f * sc, subW);
-
-        // Fading via array at the lower right (alpha 1.00/0.72/0.45/0.22).
-        ui::drawFadeVias(g, ox + 148.0f * sc, oy + 382.0f * sc, 11.0f, sc, pal.textInverted);
-    }
-
-    // Short PCB traces below the SD-AUDIO label: horizontal, then 45
-    // degrees, ending in a via. One path each, pixel-snapped, kLineSub.
-    // The 45-degree end is derived from the snapped horizontal run.
-    {
-        namespace ui = sd::ui;
-        const float subW = ui::strokeWidth(ui::kLineSub, sc);
-        const float ty = ui::snapForWidth(oy + 490.0f * sc, subW);
-        const float endY = ty - 6.0f * sc;
-        ui::strokePolyline(g,
-            { { ox + 14.0f * sc, ty }, { ox + 40.0f * sc, ty },
-              { ox + 46.0f * sc, endY } },
-            pal.subDecor, subW);
-        ui::drawVia(g, ox + 46.0f * sc, endY, 3.6f * sc, pal.subDecor);
-        ui::strokePolyline(g,
-            { { ox + 100.0f * sc, ty }, { ox + 130.0f * sc, ty },
-              { ox + 136.0f * sc, endY } },
-            pal.subDecor, subW);
-        ui::drawVia(g, ox + 136.0f * sc, endY, 3.6f * sc, pal.subDecor);
-    }
-
-    // Sidebar static text. D1 (priority 19): text on the sidebarBg
-    // orange is textMain, not white. D4 (priority 4): every hand-drawn
-    // font carries the 10.5f floor (handMono/handDisp) and its
-    // rectangle height follows the font (linkedTextRect); Audiowide
-    // headings at 10.5f and below use monoFont.
-    g.setColour(pal.textMain);
-    {
-        const juce::Font titleFont = handDisp(lnf, 22.0f, sc);
+        const juce::Font titleFont = handDisp(lnf, 18.0f, sc);
+        g.setColour(pal.textMain);
         g.setFont(titleFont);
-        g.drawText("SD-EQ", linkedTextRect(ox + 14 * sc, oy + 10 * sc, 136 * sc, 24 * sc, titleFont), juce::Justification::left);
-        const juce::Font subFont = handMono(lnf, 10.5f, sc);
-        g.setFont(subFont);
-        g.drawText("PARAMETRIC + DYN", linkedTextRect(ox + 14 * sc, oy + 35 * sc, 136 * sc, 14 * sc, subFont), juce::Justification::left);
+        g.drawText("SD-EQ", linkedTextRect(ox + 14.0f * sc, L.headerY, 78.0f * sc, L.headerH, titleFont),
+                   juce::Justification::centredLeft);
+
+        // Single-source version badge (static layer, no 60 Hz redraw needed)
+        const juce::Rectangle<float> vRect(ox + 96.0f * sc, L.headerY + 1.0f * sc, 58.0f * sc, L.headerH - 2.0f * sc);
+        g.setColour(pal.textMain);
+        ui::drawChamferedRect(g, vRect, 4.0f * sc);
+        const juce::Font verFont = handMono(lnf, 10.5f, sc);
+        g.setColour(pal.textInverted);
+        g.setFont(verFont);
+        g.drawFittedText(versionBadgeText(), vRect.toNearestInt(), juce::Justification::centred, 1, 0.85f);
+
+        // Accent brand mark between charBtn and rangeBtn
+        const juce::Font brandFont = handMono(lnf, 10.5f, sc);
+        g.setColour(pal.textDisabled);
+        g.setFont(brandFont);
+        g.drawText("SD-AUDIO", linkedTextRect(ox + 506.0f * sc, L.headerY, 72.0f * sc, L.headerH, brandFont),
+                   juce::Justification::centredLeft);
+
+        // 45-degree PCB trace under top bar (y = 30) with endpoint vias
+        const float ty = ui::snapForWidth(oy + 30.0f * sc, subW);
+        ui::strokePolyline(g, { { ox + 14.0f * sc, ty }, { ox + 846.0f * sc, ty } }, pal.textMain, subW);
+        ui::drawVia(g, ox + 14.0f * sc, ty, 3.6f * sc, pal.mainAccent);
+        ui::drawVia(g, ox + 846.0f * sc, ty, 3.6f * sc, pal.mainAccent);
     }
 
-    // Band-count strip background (its text is dynamic).
-    g.setColour(pal.textMain);
-    g.fillRect(ox + 14 * sc, oy + 52 * sc, 136 * sc, 14 * sc);
-
-    g.setColour(pal.textMain);
+    // --- Graph Corner Target Brackets ---
     {
-        const juce::Font labFont = handMono(lnf, 10.5f, sc);
-        g.setFont(labFont);
-        g.drawText("BAND GAIN", linkedTextRect(ox + 14 * sc, oy + 122 * sc, 136 * sc, 14 * sc, labFont), juce::Justification::left);
-        g.drawText("DYN LIVE GR", linkedTextRect(ox + 14 * sc, oy + 166 * sc, 136 * sc, 14 * sc, labFont), juce::Justification::left);
-        g.drawText("SD-AUDIO", linkedTextRect(ox + 14 * sc, oy + 448 * sc, 136 * sc, 14 * sc, labFont), juce::Justification::left);
-    }
-
-    // Top Headers + Graph Corner Target Brackets
-    const float gx = L.graphX, gy = L.graphY, gw = L.graphW, gh = L.graphH;
-    const float mx = L.meterX, my = gy, mw = L.meterW, mh = gh;
-    {
-        namespace ui = sd::ui;
-        const float subW = ui::strokeWidth(ui::kLineSub, sc);
         const float bx0 = ui::snapForWidth(gx - 2.0f * sc, subW), bx1 = ui::snapForWidth(gx + gw + 2.0f * sc, subW);
         const float by0 = ui::snapForWidth(gy - 2.0f * sc, subW), by1 = ui::snapForWidth(gy + gh + 2.0f * sc, subW);
-        ui::strokePolyline(g, { { bx0, gy + 8.0f * sc }, { bx0, by0 }, { gx + 8.0f * sc, by0 } },
-                           pal.textMain, subW);
-        ui::strokePolyline(g, { { gx + gw - 8.0f * sc, by0 }, { bx1, by0 }, { bx1, gy + 8.0f * sc } },
-                           pal.textMain, subW);
-        ui::strokePolyline(g, { { bx0, gy + gh - 8.0f * sc }, { bx0, by1 }, { gx + 8.0f * sc, by1 } },
-                           pal.textMain, subW);
-        ui::strokePolyline(g, { { gx + gw - 8.0f * sc, by1 }, { bx1, by1 }, { bx1, gy + gh - 8.0f * sc } },
-                           pal.textMain, subW);
+        ui::strokePolyline(g, { { bx0, gy + 8.0f * sc }, { bx0, by0 }, { gx + 8.0f * sc, by0 } }, pal.textMain, subW);
+        ui::strokePolyline(g, { { gx + gw - 8.0f * sc, by0 }, { bx1, by0 }, { bx1, gy + 8.0f * sc } }, pal.textMain, subW);
+        ui::strokePolyline(g, { { bx0, gy + gh - 8.0f * sc }, { bx0, by1 }, { gx + 8.0f * sc, by1 } }, pal.textMain, subW);
+        ui::strokePolyline(g, { { gx + gw - 8.0f * sc, by1 }, { bx1, by1 }, { bx1, gy + gh - 8.0f * sc } }, pal.textMain, subW);
     }
-    // Top visualizer headings share one capsule badge shape; the
-    // EQ RESPONSE width follows its text. D4: the badge font was
-    // displayFont(10.0f*sc) and is now monoFont with the 10.5f floor;
-    // the badge height (L.headerH) is floored in computeLayout() so
-    // the floored font fits.
-    const juce::Font hdrFont = handMono(lnf, 10.5f, sc);
-    const float eqHdrW = hdrFont.getStringWidthFloat("EQ RESPONSE") + 20.0f * sc;
-    sd::ui::drawCapsuleBadge(g, { gx, L.headerY, eqHdrW, L.headerH },
-                             pal.headerBandBg, pal.textInverted, "EQ RESPONSE", hdrFont, 10.0f * sc);
-    sd::ui::drawCapsuleBadge(g, { mx, L.headerY, mw, L.headerH },
-                             pal.headerBandBg, pal.textInverted, "ENV / METER", hdrFont, 10.0f * sc);
 
-    // Meter bar frames (the bars themselves are dynamic).
-    g.setColour(pal.borderLine);
-    g.drawRect(mx + 6 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
-    g.drawRect(mx + 24 * sc, my + 8 * sc, 14 * sc, mh - 36 * sc, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
-
-    g.setColour(pal.textMain);
+    // --- Right ENV / METER Column (x = 722, y = 36, w = 124, h = 226) ---
     {
+        g.setColour(pal.borderLine);
+        g.drawRect(mx + 6.0f * sc, my + 10.0f * sc, 14.0f * sc, mh - 36.0f * sc, subW);
+        g.drawRect(mx + 24.0f * sc, my + 10.0f * sc, 14.0f * sc, mh - 36.0f * sc, subW);
+
         const juce::Font lrFont = handMono(lnf, 10.5f, sc);
-        g.setFont(lrFont);
-        g.drawText("L", linkedTextRect(mx + 6 * sc, my + mh - 24 * sc, 14 * sc, 12 * sc, lrFont), juce::Justification::centred);
-        g.drawText("R", linkedTextRect(mx + 24 * sc, my + mh - 24 * sc, 14 * sc, 12 * sc, lrFont), juce::Justification::centred);
-    }
-    // Static meter readout labels (values are dynamic).
-    {
-        const juce::Font labFont = handMono(lnf, 10.5f, sc);
-        g.setFont(labFont);
         g.setColour(pal.textMain);
+        g.setFont(lrFont);
+        g.drawText("L", linkedTextRect(mx + 6.0f * sc, my + mh - 23.0f * sc, 14.0f * sc, 12.0f * sc, lrFont), juce::Justification::centred);
+        g.drawText("R", linkedTextRect(mx + 24.0f * sc, my + mh - 23.0f * sc, 14.0f * sc, 12.0f * sc, lrFont), juce::Justification::centred);
+
         auto drawLabel = [&](const juce::String& label, float y)
         {
-            const float lw = labFont.getStringWidthFloat(label);
-            g.drawText(label, linkedTextRect(mx + 44 * sc, y, lw + 2 * sc, 14 * sc, labFont), juce::Justification::left);
+            const float lw = lrFont.getStringWidthFloat(label);
+            g.drawText(label, linkedTextRect(mx + 44.0f * sc, y, lw + 2.0f * sc, 13.0f * sc, lrFont), juce::Justification::left);
         };
-        drawLabel("Q ", my + 8 * sc);
-        drawLabel("dM ", my + mh - 44 * sc);
-        drawLabel("dS ", my + mh - 31 * sc);
-    }
+        drawLabel("Q ", my + 6.0f * sc);
+        drawLabel("GR ", my + 32.0f * sc);
+        drawLabel("dM ", my + mh - 42.0f * sc);
+        drawLabel("dS ", my + mh - 28.0f * sc);
 
-    // ENV scope frame, background and scale guides (the envelope path
-    // is dynamic). E6 (priority 23): 0/-12/-24 dB guide lines with
-    // small labels, using the same dB mapping as the path.
-    {
-        const float ex = mx + 44 * sc, ey = my + 38 * sc, ew = mw - 48 * sc, eh = mh - 88 * sc;
-        const float frameW = sd::ui::strokeWidth(sd::ui::kLineSub, sc);
+        // ENV scope frame and 0 / -12 / -24 dB scale guides
+        const float ex = mx + 44.0f * sc, ey = my + 49.0f * sc, ew = mw - 48.0f * sc, eh = mh - 95.0f * sc;
         g.setColour(pal.baseBg);
         g.fillRect(ex, ey, ew, eh);
         const float renderScale = juce::Component::getApproximateScaleFactorForComponent(this);
         const float hairW = 1.0f / renderScale;
-        const juce::Font envFont = handMono(lnf, 10.5f, sc);
-        const float eth = envFont.getHeight() * 1.3f;
+        const float eth = lrFont.getHeight() * 1.3f;
         auto envY = [&](float db) { return ey + eh - 2.0f * sc - (eh - 4.0f * sc) * ((db + 48.0f) / 48.0f); };
         g.setColour(pal.borderLine);
         for (float db : { 0.0f, -12.0f, -24.0f })
         {
-            const float y = sd::ui::snapForWidthScaled(envY(db), hairW, renderScale);
+            const float y = ui::snapForWidthScaled(envY(db), hairW, renderScale);
             g.drawLine(ex + 2.0f * sc, y, ex + ew - 2.0f * sc, y, hairW);
         }
-        g.setFont(envFont);
+        g.setFont(lrFont);
         g.setColour(pal.textMain);
         auto envLabel = [&](const char* text, float db, bool belowLine)
         {
-            const float w = envFont.getStringWidthFloat(text) + 2.0f * sc;
+            const float w = lrFont.getStringWidthFloat(text) + 2.0f * sc;
             const float y = belowLine ? envY(db) + 1.0f * sc : envY(db) - eth * 0.5f;
             g.drawText(text, juce::Rectangle<float>(ex + 3.0f * sc, y, w, eth), juce::Justification::left);
         };
@@ -982,77 +888,68 @@ void SDEQEditor::drawStaticLayer(juce::Graphics& g)
         envLabel("-12", -12.0f, false);
         envLabel("-24", -24.0f, false);
         g.setColour(pal.borderLine);
-        g.drawRect(ex, ey, ew, eh, frameW);
+        g.drawRect(ex, ey, ew, eh, subW);
     }
-    sd::ui::strokePolyline(g, { { mx, my + mh - 12.0f * sc }, { mx + 12.0f * sc, my + mh } },
-                           pal.subDecor, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
-    sd::ui::strokePolyline(g, { { mx, my + mh - 6.0f * sc }, { mx + 6.0f * sc, my + mh } },
-                           pal.subDecor, sd::ui::strokeWidth(sd::ui::kLineSub, sc));
 
-    // PCB traces: 45/90 degree paths with a via at each end, pixel-snapped
-    // for their actual scaled width (kLineSub / kLineMid hierarchy).
+    // --- Subtle 3-cell outline honeycomb in Column 2 lower-right empty area ---
     {
-        namespace ui = sd::ui;
-        const float midW = ui::strokeWidth(ui::kLineMid, sc);
-        const float subW = ui::strokeWidth(ui::kLineSub, sc);
-        // Col 1 -> Col 2 and Col 2 -> Col 3 bridges stay inside the 7 px
-        // column gaps at the top knob row centre, clear of text and knobs.
+        const float hr = 11.0f * sc;
+        const float hd = std::sqrt(3.0f) * hr + 2.0f * sc;
+        const float hcx = c2x + colW * 0.74f;
+        const float hcy = L.knobBotY;
+        const auto faint = pal.borderLine.withAlpha(0.55f);
+        g.setColour(faint);
+        ui::drawHexagon(g, hcx, hcy, hr, false, subW);
+        ui::drawHexagon(g, hcx + hd * 0.8660254f, hcy - hd * 0.5f, hr, false, subW);
+        ui::drawHexagon(g, hcx - hd * 0.8660254f, hcy - hd * 0.5f, hr, false, subW);
+    }
+
+    // --- PCB Traces (signal-flow bridges & DYN->SC links) ---
+    {
         const float bridgeY = ui::snapForWidth(L.knobTopY, midW);
-        ui::strokePolyline(g, { { c1x + colW, bridgeY }, { c2x, bridgeY } },
-                           pal.subDecor, midW);
-        ui::strokePolyline(g, { { c2x + colW, bridgeY }, { c3x, bridgeY } },
-                           pal.subDecor, midW);
+        ui::strokePolyline(g, { { c1x + colW, bridgeY }, { c2x, bridgeY } }, pal.subDecor, midW);
+        ui::strokePolyline(g, { { c2x + colW, bridgeY }, { c3x, bridgeY } }, pal.subDecor, midW);
         ui::drawVia(g, c1x + colW, bridgeY, 3.6f * sc, pal.mainAccent);
         ui::drawVia(g, c2x, bridgeY, 3.6f * sc, pal.mainAccent);
         ui::drawVia(g, c2x + colW, bridgeY, 3.6f * sc, pal.mainAccent);
         ui::drawVia(g, c3x, bridgeY, 3.6f * sc, pal.mainAccent);
 
-        // Short buses with end vias at the top and bottom ends of each
-        // column divider gap.
-        for (const float gapX : { c1x + colW + 3.5f * sc, c2x + colW + 3.5f * sc })
+        for (const float gapX : { c1x + colW + 4.0f * sc, c2x + colW + 4.0f * sc })
         {
             const float bx = ui::snapForWidth(gapX, subW);
-            ui::strokePolyline(g, { { bx, oy + 282.0f * sc }, { bx, oy + 290.0f * sc } },
-                               pal.borderLine, subW);
+            ui::strokePolyline(g, { { bx, oy + 282.0f * sc }, { bx, oy + 290.0f * sc } }, pal.borderLine, subW);
             ui::drawVia(g, bx, oy + 282.0f * sc, 3.0f * sc, pal.mainAccent);
             ui::drawVia(g, bx, oy + 290.0f * sc, 3.0f * sc, pal.mainAccent);
-            ui::strokePolyline(g, { { bx, oy + 456.0f * sc }, { bx, oy + 472.0f * sc } },
-                               pal.borderLine, subW);
+            ui::strokePolyline(g, { { bx, oy + 456.0f * sc }, { bx, oy + 472.0f * sc } }, pal.borderLine, subW);
             ui::drawVia(g, bx, oy + 456.0f * sc, 3.0f * sc, pal.mainAccent);
             ui::drawVia(g, bx, oy + 472.0f * sc, 3.0f * sc, pal.mainAccent);
         }
 
-        // DYN -> SC traces in Col 3 run through the gaps between the knobs.
-        // The REL value label rect ends at x = 688.6 (scale 1) and the left
-        // trace sits at x = 701.5, so the clearance is about 12.9 px.
         const float trX1 = ui::snapForWidth(c3x + colW * 0.335f, midW);
         const float trX2 = ui::snapForWidth(c3x + colW * 0.665f, midW);
-        const float trY0 = oy + 432.0f * sc, trY1 = oy + 437.0f * sc, trY2 = oy + 442.0f * sc;
-        ui::strokePolyline(g, { { trX1, trY0 }, { trX1, trY1 }, { trX1 + 5.0f * sc, trY2 } },
-                           pal.subDecor, midW);
+        const float trY0 = oy + 434.0f * sc, trY1 = oy + 439.0f * sc, trY2 = oy + 444.0f * sc;
+        ui::strokePolyline(g, { { trX1, trY0 }, { trX1, trY1 }, { trX1 + 5.0f * sc, trY2 } }, pal.subDecor, midW);
         ui::drawVia(g, trX1 + 5.0f * sc, trY2, 3.6f * sc, pal.mainAccent);
-        ui::strokePolyline(g, { { trX2, trY0 }, { trX2, trY1 }, { trX2 - 5.0f * sc, trY2 } },
-                           pal.subDecor, midW);
+        ui::strokePolyline(g, { { trX2, trY0 }, { trX2, trY1 }, { trX2 - 5.0f * sc, trY2 } }, pal.subDecor, midW);
         ui::drawVia(g, trX2 - 5.0f * sc, trY2, 3.6f * sc, pal.mainAccent);
     }
 
-    // Divider & 3 Column Headers. D2 (priority 21): all three bands
-    // use headerBandBg (the 2nd column was mainAccent). D4: the
-    // 10.5f Audiowide headings use monoFont with the floor.
+    // --- Divider & 3 Column Headers ---
     g.setColour(pal.borderLine);
-    g.fillRect(mainX + 14 * sc, L.dividerY, mainW - 28 * sc, 2 * sc);
+    g.fillRect(ox + 14.0f * sc, L.dividerY, 832.0f * sc, 2.0f * sc);
     const float hdrY = L.colHeaderY, hdrH = L.colHeaderH;
-    g.setColour(pal.headerBandBg); sd::ui::drawChamferedRect(g, { c1x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
-    g.setColour(pal.headerBandBg); sd::ui::drawChamferedRect(g, { c2x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
-    g.setColour(pal.headerBandBg); sd::ui::drawChamferedRect(g, { c3x, hdrY, colW, hdrH }, sd::ui::kChamfer * sc);
+    g.setColour(pal.headerBandBg);
+    ui::drawChamferedRect(g, { c1x, hdrY, colW, hdrH }, ui::kChamfer * sc);
+    ui::drawChamferedRect(g, { c2x, hdrY, colW, hdrH }, ui::kChamfer * sc);
+    ui::drawChamferedRect(g, { c3x, hdrY, colW, hdrH }, ui::kChamfer * sc);
 
     g.setColour(pal.textInverted);
     {
         const juce::Font secFont = handMono(lnf, 10.5f, sc);
         g.setFont(secFont);
-        g.drawText("1. BAND SELECT",  linkedTextRect(c1x + 8 * sc, hdrY, colW - 8 * sc, hdrH, secFont), juce::Justification::left);
-        g.drawText("2. BAND SHAPE",   linkedTextRect(c2x + 8 * sc, hdrY, colW - 8 * sc, hdrH, secFont), juce::Justification::left);
-        g.drawText("3. DYN / OUTPUT", linkedTextRect(c3x + 8 * sc, hdrY, colW - 8 * sc, hdrH, secFont), juce::Justification::left);
+        g.drawText("1. BAND SELECT",  linkedTextRect(c1x + 8.0f * sc, hdrY, colW - 122.0f * sc, hdrH, secFont), juce::Justification::left);
+        g.drawText("2. BAND SHAPE",   linkedTextRect(c2x + 8.0f * sc, hdrY, colW - 8.0f * sc, hdrH, secFont), juce::Justification::left);
+        g.drawText("3. DYN / OUTPUT", linkedTextRect(c3x + 8.0f * sc, hdrY, colW - 8.0f * sc, hdrH, secFont), juce::Justification::left);
     }
 }
 
@@ -1061,100 +958,81 @@ void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
     const auto& pal = lnf.palette();
     const Layout L = computeLayout(getWidth(), getHeight());
     const float sc = L.sc;
-    const float ox = L.ox, oy = L.oy;
     const auto bp = processor.getBandParamsSnapshot(selectedBand);
 
-    // Sidebar dynamic text. D1: textMain on the sidebarBg orange; the
-    // band-count strip keeps white text on its textMain strip.
-    {
-        const juce::Font stripFont = handMono(lnf, 10.5f, sc);
-        g.setColour(pal.textInverted);
-        g.setFont(stripFont);
-        // Fitted text: at small scales the 10.5f floor makes the full
-        // string wider than the strip, so it squeezes horizontally
-        // (down to 0.7) instead of curtailing.
-        const auto stripRect = linkedTextRect(ox + 18 * sc, oy + 52 * sc, 128 * sc, 14 * sc, stripFont);
-        g.drawFittedText(juce::String(processor.getNumBands()) + "-BAND // DECRAMPED",
-                         stripRect.toNearestInt(), juce::Justification::left, 1, 0.7f);
-    }
+    const juce::String fTxt = bp.freqHz >= 1000.0f ? juce::String(bp.freqHz * 0.001f, 2) + " kHz"
+                                                   : juce::String(std::round(bp.freqHz), 0) + " Hz";
 
-    const juce::String fTxt = bp.freqHz >= 1000.0f ? juce::String(bp.freqHz * 0.001f, 2) + " kHz" : juce::String(std::round(bp.freqHz), 0) + " Hz";
-    g.setColour(pal.textMain);
-    {
-        const juce::Font labFont = handMono(lnf, 10.5f, sc);
-        g.setFont(labFont);
-        g.drawText("BAND " + juce::String(selectedBand + 1) + " FREQ", linkedTextRect(ox + 14 * sc, oy + 78 * sc, 136 * sc, 14 * sc, labFont), juce::Justification::left);
-    }
-    {
-        const juce::Font valFont = handDisp(lnf, 18.0f, sc);
-        g.setFont(valFont);
-        g.drawText(fTxt, linkedTextRect(ox + 14 * sc, oy + 92 * sc, 136 * sc, 22 * sc, valFont), juce::Justification::left);
-        g.drawText(signedDb(bp.gainDb), linkedTextRect(ox + 14 * sc, oy + 136 * sc, 136 * sc, 22 * sc, valFont), juce::Justification::left);
-        const float dl = processor.getBandLiveDynGainDb(selectedBand);
-        g.drawText(signedDb(dl), linkedTextRect(ox + 14 * sc, oy + 180 * sc, 136 * sc, 22 * sc, valFont), juce::Justification::left);
-    }
-
+    // --- Column 1 header integrated status pill ---
     const bool bypOn = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
     const bool soloOn = processor.apvts.getRawParameterValue("band_solo")->load() > 0.5f;
-    g.setColour(bp.active && !bypOn ? pal.textMain : pal.subDecor);
-    g.fillRoundedRectangle(ox + 14 * sc, oy + 214 * sc, 136 * sc, 20 * sc, 10 * sc);
-    g.setColour(bp.active && !bypOn ? pal.textInverted : pal.textMain);
+    const auto pRect = statusPillRect(L);
+    const juce::Colour pillBg = bypOn ? pal.subDecor
+                              : (bp.active || soloOn) ? pal.mainAccent
+                              : pal.textDisabled;
+    const juce::Colour pillFg = (bypOn || bp.active || soloOn) ? pal.textMain : pal.textInverted;
+    g.setColour(pillBg);
+    g.fillRoundedRectangle(pRect, pRect.getHeight() * 0.5f);
+    g.setColour(pillFg);
     {
-        // D4: the pill text was displayFont(10.5f*sc); now monoFont.
         const juce::Font pillFont = handMono(lnf, 10.5f, sc);
         g.setFont(pillFont);
-        const juce::String stPill = bypOn ? "GLOBAL BYPASS"
+        const juce::String stPill = bypOn ? "BYPASSED"
                                   : soloOn ? ("B" + juce::String(selectedBand + 1) + " // SOLO")
                                   : bp.active ? ("B" + juce::String(selectedBand + 1) + " // ACTIVE")
                                   : ("B" + juce::String(selectedBand + 1) + " // MUTED");
-        g.drawText(stPill, linkedTextRect(ox + 14 * sc, oy + 214 * sc, 136 * sc, 20 * sc, pillFont), juce::Justification::centred);
+        g.drawFittedText(stPill, pRect.toNearestInt(), juce::Justification::centred, 1, 0.80f);
     }
 
-    // 14-Segment Output Meter bars.
+    // --- 14-Segment Output Meter bars (top segment turns dark ink on clip) ---
+    const bool clipped = processor.consumeOutputClipped();
     const float mx = L.meterX, my = L.graphY, mw = L.meterW, mh = L.graphH;
     const float dbL = meterPeakL > 1e-6f ? 20.0f * std::log10(meterPeakL) : -60.0f;
     const float dbR = meterPeakR > 1e-6f ? 20.0f * std::log10(meterPeakR) : -60.0f;
     const float nL = std::clamp((dbL + 48.0f) / 48.0f, 0.0f, 1.0f);
     const float nR = std::clamp((dbR + 48.0f) / 48.0f, 0.0f, 1.0f);
-    const float barH = mh - 42 * sc;
+    const float barH = mh - 42.0f * sc;
     const float pitch = barH / 14.0f;
     for (int s = 0; s < 14; ++s)
     {
         const float sn = (s + 0.5f) / 14.0f;
-        const float sy = my + 11 * sc + barH - (s + 1) * pitch + 0.9f * sc;
-        g.setColour(nL >= sn ? (s >= 12 ? pal.textMain : pal.mainAccent) : pal.borderLine);
-        g.fillRect(mx + 9 * sc, sy, 8 * sc, std::max(1.5f, pitch - 1.8f * sc));
-        g.setColour(nR >= sn ? (s >= 12 ? pal.textMain : pal.mainAccent) : pal.borderLine);
-        g.fillRect(mx + 27 * sc, sy, 8 * sc, std::max(1.5f, pitch - 1.8f * sc));
+        const float sy = my + 13.0f * sc + barH - (s + 1) * pitch + 0.9f * sc;
+        const bool litL = nL >= sn || (clipped && s == 13);
+        const bool litR = nR >= sn || (clipped && s == 13);
+        g.setColour(litL ? (s >= 12 ? pal.textMain : pal.mainAccent) : pal.borderLine);
+        g.fillRect(mx + 9.0f * sc, sy, 8.0f * sc, std::max(1.5f, pitch - 1.8f * sc));
+        g.setColour(litR ? (s >= 12 ? pal.textMain : pal.mainAccent) : pal.borderLine);
+        g.fillRect(mx + 27.0f * sc, sy, 8.0f * sc, std::max(1.5f, pitch - 1.8f * sc));
     }
 
-    // Meter readout values. D4: the values were displayFont(10.5f*sc)
-    // and now use monoFont with the floor; fitted text keeps them
-    // inside the meter column at small scales.
+    // --- Right Meter Column readout values (incl. moved live GR) ---
     {
         const juce::Font valFont = handMono(lnf, 10.5f, sc);
         g.setFont(valFont);
         auto drawValue = [&](const juce::String& label, const juce::String& value, float y, const juce::Colour& valColour)
         {
             const float lw = valFont.getStringWidthFloat(label);
-            const auto rect = linkedTextRect(mx + 44 * sc + lw, y, 72 * sc - lw, 14 * sc, valFont);
+            const auto rect = linkedTextRect(mx + 44.0f * sc + lw, y, 76.0f * sc - lw, 13.0f * sc, valFont);
             g.setColour(valColour);
             g.drawFittedText(value, rect.toNearestInt(), juce::Justification::left, 1, 0.75f);
         };
-        drawValue("Q ", juce::String(bp.q, 2), my + 8 * sc, pal.textMain);
+        drawValue("Q ", juce::String(bp.q, 2), my + 6.0f * sc, pal.textMain);
         static const char* stFull[5] = { "STEREO", "MID", "SIDE", "LEFT", "RIGHT" };
         g.setColour(pal.textMain);
         g.drawText(stFull[std::clamp(static_cast<int>(bp.stereo), 0, 4)],
-                   linkedTextRect(mx + 44 * sc, my + 22 * sc, 72 * sc, 14 * sc, valFont), juce::Justification::left);
+                   linkedTextRect(mx + 44.0f * sc, my + 19.0f * sc, 76.0f * sc, 13.0f * sc, valFont),
+                   juce::Justification::left);
+        const float dl = processor.getBandLiveDynGainDb(selectedBand);
+        drawValue("GR ", signedDb(dl), my + 32.0f * sc, std::abs(dl) > 0.05f ? pal.mainAccent : pal.textDisabled);
         const float dM = processor.deltaMidDb.load(std::memory_order_relaxed);
         const float dS = processor.deltaSideDb.load(std::memory_order_relaxed);
-        drawValue("dM ", signedDb(dM), my + mh - 44 * sc, pal.mainAccent);
-        drawValue("dS ", signedDb(dS), my + mh - 31 * sc, pal.textMain);
+        drawValue("dM ", signedDb(dM), my + mh - 42.0f * sc, pal.mainAccent);
+        drawValue("dS ", signedDb(dS), my + mh - 28.0f * sc, pal.textMain);
     }
 
-    // 8ms Envelope Scope path (frame and guides are in the static layer).
+    // --- 8ms Envelope Scope path ---
     {
-        const float ex = mx + 44 * sc, ey = my + 38 * sc, ew = mw - 48 * sc, eh = mh - 88 * sc;
+        const float ex = mx + 44.0f * sc, ey = my + 49.0f * sc, ew = mw - 48.0f * sc, eh = mh - 95.0f * sc;
         std::array<float, SDEQProcessor::kEnvLen> envArr {};
         processor.copyEnvRing(envArr);
         juce::Path envPath;
@@ -1172,11 +1050,7 @@ void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
         g.strokePath(envPath, sd::ui::strokeType(sd::ui::kLineMid, sc));
     }
 
-    // Knob Labels & Values: name in mono, value in display. D4: the
-    // name font was 10.0f*sc and is now 10.5f-based with the floor;
-    // the value font keeps Audiowide at 11.5f with the floor.
-    // Rectangles come from knobLabelRects(), shared with the timer's
-    // partial repaints.
+    // --- Knob Labels & Values ---
     auto drawKnobLabels = [&](const juce::Slider& k, const juce::String& name, const juce::String& val, bool dimmed = false)
     {
         const auto rects = knobLabelRects(k, sc, lnf);
@@ -1205,41 +1079,32 @@ void SDEQEditor::resized()
 {
     const Layout L = computeLayout(getWidth(), getHeight());
     const float sc = L.sc;
+    const float ox = L.ox, oy = L.oy;
     lnf.setUiScale(sc);
-    // E2: any size/scale change invalidates the static-layer cache.
     staticCacheValid = false;
-    const float gx = L.graphX, gy = L.graphY, gw = L.graphW, gh = L.graphH;
 
-    eqGraph.setBounds(juce::Rectangle<float>(gx, gy, gw, gh).toNearestInt());
+    eqGraph.setBounds(juce::Rectangle<float>(L.graphX, L.graphY, L.graphW, L.graphH).toNearestInt());
 
-    presetBox.setBounds(juce::Rectangle<float>(gx + 100 * sc, L.headerY, 110 * sc, L.headerH).toNearestInt());
-    abBtn.setBounds(juce::Rectangle<float>(gx + 214 * sc, L.headerY, 28 * sc, L.headerH).toNearestInt());
-    charBtn.setBounds(juce::Rectangle<float>(gx + 246 * sc, L.headerY, 38 * sc, L.headerH).toNearestInt());
-    const float apX = gx + gw - 148 * sc;
-    rangeBtn.setBounds(juce::Rectangle<float>(apX - 100 * sc, L.headerY, 46 * sc, L.headerH).toNearestInt());
-    keysBtn.setBounds(juce::Rectangle<float>(apX - 50 * sc, L.headerY, 46 * sc, L.headerH).toNearestInt());
-    preBtn.setBounds(juce::Rectangle<float>(apX, L.headerY, 44 * sc, L.headerH).toNearestInt());
-    frzBtn.setBounds(juce::Rectangle<float>(apX + 48 * sc, L.headerY, 46 * sc, L.headerH).toNearestInt());
-    tiltBtn.setBounds(juce::Rectangle<float>(apX + 98 * sc, L.headerY, 50 * sc, L.headerH).toNearestInt());
+    // Top bar controls (y = 6..26, full width)
+    presetBox.setBounds(juce::Rectangle<float>(ox + 298.0f * sc, L.headerY, 120.0f * sc, L.headerH).toNearestInt());
+    abBtn.setBounds(juce::Rectangle<float>(ox + 423.0f * sc, L.headerY, 28.0f * sc, L.headerH).toNearestInt());
+    charBtn.setBounds(juce::Rectangle<float>(ox + 456.0f * sc, L.headerY, 38.0f * sc, L.headerH).toNearestInt());
+    rangeBtn.setBounds(juce::Rectangle<float>(ox + 592.0f * sc, L.headerY, 46.0f * sc, L.headerH).toNearestInt());
+    keysBtn.setBounds(juce::Rectangle<float>(ox + 642.0f * sc, L.headerY, 46.0f * sc, L.headerH).toNearestInt());
+    preBtn.setBounds(juce::Rectangle<float>(ox + 692.0f * sc, L.headerY, 44.0f * sc, L.headerH).toNearestInt());
+    frzBtn.setBounds(juce::Rectangle<float>(ox + 740.0f * sc, L.headerY, 46.0f * sc, L.headerH).toNearestInt());
+    tiltBtn.setBounds(juce::Rectangle<float>(ox + 790.0f * sc, L.headerY, 56.0f * sc, L.headerH).toNearestInt());
 
     const float colW = L.colW;
     const float c1x = L.c1x, c2x = L.c2x, c3x = L.c3x;
 
-    // E5 (priority 11): fixed band-button grid. The column count (4)
-    // and the row pitch are constant, computed for the maximum
-    // 24 bands + "+" + "-" = 26 buttons = 7 rows, so an existing
-    // button never moves when the band count changes. The button
-    // height fills the pitch (3.5 px row gap), and active/slope sit
-    // at the section bottom (y 424, 4 px above the type row at 448),
-    // so at 24 bands the grid ends 3.5 px above them with no leftover
-    // blank (the former layout left 47 px at 24 bands and moved every
-    // button when the column count switched 4 -> 6).
+    // Column 1: fixed 4x7 band button grid (positions never shift when num_bands changes)
     constexpr int bbCols = 4;
-    constexpr int bbRowsMax = 7; // ceil((24 + 2) / 4)
-    const float activeY = L.oy + 424.0f * sc;
+    constexpr int bbRowsMax = 7;
+    const float activeY = oy + 424.0f * sc;
     const float bbPitch = (activeY - L.controlsTop) / static_cast<float>(bbRowsMax);
     const float bbH = bbPitch - 3.5f * sc;
-    const float bbW = colW / static_cast<float>(bbCols) - 3 * sc;
+    const float bbW = colW / static_cast<float>(bbCols) - 3.0f * sc;
     auto bandBtnBounds = [&](int idx)
     {
         const float bx = c1x + static_cast<float>(idx % bbCols) * (colW / static_cast<float>(bbCols));
@@ -1250,47 +1115,44 @@ void SDEQEditor::resized()
         bandBtns[static_cast<size_t>(i)].setBounds(bandBtnBounds(i));
     plusBtn.setBounds(bandBtnBounds(processor.getNumBands()));
     minusBtn.setBounds(bandBtnBounds(processor.getNumBands() + 1));
-    // Same 2 px outer insets and 4 px gap as the column 2/3 bottom buttons.
-    const float halfW = (colW - 8 * sc) * 0.5f;
-    activeBtn.setBounds(juce::Rectangle<float>(c1x + 2 * sc, activeY, halfW, 20 * sc).toNearestInt());
-    slopeBtn.setBounds(juce::Rectangle<float>(c1x + halfW + 6 * sc, activeY, halfW, 20 * sc).toNearestInt());
 
-    // Type buttons: 2 px outer insets on both sides, 3 px gaps between.
-    const float typeW = (colW - 13 * sc) / 4.0f;
+    const float halfW = (colW - 8.0f * sc) * 0.5f;
+    activeBtn.setBounds(juce::Rectangle<float>(c1x + 2.0f * sc, activeY, halfW, 20.0f * sc).toNearestInt());
+    slopeBtn.setBounds(juce::Rectangle<float>(c1x + halfW + 6.0f * sc, activeY, halfW, 20.0f * sc).toNearestInt());
+
+    const float typeW = (colW - 13.0f * sc) / 4.0f;
     for (int i = 0; i < 8; ++i)
     {
-        const float tx = c1x + 2 * sc + static_cast<float>(i % 4) * (typeW + 3 * sc);
-        const float ty = L.oy + 448 * sc + static_cast<float>(i / 4) * 30 * sc;
-        typeBtns[static_cast<size_t>(i)].setBounds(juce::Rectangle<float>(tx, ty, typeW, 22 * sc).toNearestInt());
+        const float tx = c1x + 2.0f * sc + static_cast<float>(i % 4) * (typeW + 3.0f * sc);
+        const float ty = oy + 448.0f * sc + static_cast<float>(i / 4) * 30.0f * sc;
+        typeBtns[static_cast<size_t>(i)].setBounds(juce::Rectangle<float>(tx, ty, typeW, 22.0f * sc).toNearestInt());
     }
 
+    // Column 2: Band Shape
     const float kr2 = L.kr2;
-    freqKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, L.knobTopY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
-    gainKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.73f - kr2, L.knobTopY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
-    qKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.27f - kr2, L.knobBotY - kr2, kr2 * 2, kr2 * 2).toNearestInt());
-    // Aligned with the typeBtns / scBtn row (y = 448) so all three columns
-    // share the same button row; the Q value label above ends at y = 445
-    // and does not overlap in x.
-    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.50f, L.oy + 448 * sc, colW * 0.46f, 20 * sc).toNearestInt());
+    freqKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.26f - kr2, L.knobTopY - kr2, kr2 * 2.0f, kr2 * 2.0f).toNearestInt());
+    gainKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.74f - kr2, L.knobTopY - kr2, kr2 * 2.0f, kr2 * 2.0f).toNearestInt());
+    qKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.26f - kr2, L.knobBotY - kr2, kr2 * 2.0f, kr2 * 2.0f).toNearestInt());
+    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.52f, oy + 448.0f * sc, colW * 0.46f, 20.0f * sc).toNearestInt());
 
-    const float btnY = L.bottomBtnY, c2bw = (colW - 8 * sc) * 0.5f;
-    soloBtn.setBounds(juce::Rectangle<float>(c2x + 2 * sc, btnY, c2bw, 20 * sc).toNearestInt());
-    zeroBtn.setBounds(juce::Rectangle<float>(c2x + c2bw + 6 * sc, btnY, c2bw, 20 * sc).toNearestInt());
+    const float btnY = L.bottomBtnY;
+    soloBtn.setBounds(juce::Rectangle<float>(c2x + 2.0f * sc, btnY, halfW, 20.0f * sc).toNearestInt());
+    zeroBtn.setBounds(juce::Rectangle<float>(c2x + halfW + 6.0f * sc, btnY, halfW, 20.0f * sc).toNearestInt());
 
+    // Column 3: Dyn / Output
     const float kr3 = L.kr3;
     const float x3[3] = { c3x + colW * 0.17f, c3x + colW * 0.50f, c3x + colW * 0.83f };
-    dynRngKnob.setBounds(juce::Rectangle<float>(x3[0] - kr3, L.knobTopY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    dynThrKnob.setBounds(juce::Rectangle<float>(x3[1] - kr3, L.knobTopY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    atkKnob.setBounds(juce::Rectangle<float>(x3[2] - kr3, L.knobTopY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    relKnob.setBounds(juce::Rectangle<float>(x3[0] - kr3, L.knobBotY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    outKnob.setBounds(juce::Rectangle<float>(x3[1] - kr3, L.knobBotY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
-    scaleKnob.setBounds(juce::Rectangle<float>(x3[2] - kr3, L.knobBotY - kr3, kr3 * 2, kr3 * 2).toNearestInt());
+    dynRngKnob.setBounds(juce::Rectangle<float>(x3[0] - kr3, L.knobTopY - kr3, kr3 * 2.0f, kr3 * 2.0f).toNearestInt());
+    dynThrKnob.setBounds(juce::Rectangle<float>(x3[1] - kr3, L.knobTopY - kr3, kr3 * 2.0f, kr3 * 2.0f).toNearestInt());
+    atkKnob.setBounds(juce::Rectangle<float>(x3[2] - kr3, L.knobTopY - kr3, kr3 * 2.0f, kr3 * 2.0f).toNearestInt());
+    relKnob.setBounds(juce::Rectangle<float>(x3[0] - kr3, L.knobBotY - kr3, kr3 * 2.0f, kr3 * 2.0f).toNearestInt());
+    outKnob.setBounds(juce::Rectangle<float>(x3[1] - kr3, L.knobBotY - kr3, kr3 * 2.0f, kr3 * 2.0f).toNearestInt());
+    scaleKnob.setBounds(juce::Rectangle<float>(x3[2] - kr3, L.knobBotY - kr3, kr3 * 2.0f, kr3 * 2.0f).toNearestInt());
 
-    const float btnW = (colW - 8 * sc) * 0.5f;
-    scBtn.setBounds(juce::Rectangle<float>(c3x + 2 * sc, L.oy + 448 * sc, btnW, 20 * sc).toNearestInt());
-    autoBtn.setBounds(juce::Rectangle<float>(c3x + btnW + 6 * sc, L.oy + 448 * sc, btnW, 20 * sc).toNearestInt());
-    bypassBtn.setBounds(juce::Rectangle<float>(c3x + 2 * sc, btnY, btnW, 20 * sc).toNearestInt());
-    resetBtn.setBounds(juce::Rectangle<float>(c3x + btnW + 6 * sc, btnY, btnW, 20 * sc).toNearestInt());
+    scBtn.setBounds(juce::Rectangle<float>(c3x + 2.0f * sc, oy + 448.0f * sc, halfW, 20.0f * sc).toNearestInt());
+    autoBtn.setBounds(juce::Rectangle<float>(c3x + halfW + 6.0f * sc, oy + 448.0f * sc, halfW, 20.0f * sc).toNearestInt());
+    bypassBtn.setBounds(juce::Rectangle<float>(c3x + 2.0f * sc, btnY, halfW, 20.0f * sc).toNearestInt());
+    resetBtn.setBounds(juce::Rectangle<float>(c3x + halfW + 6.0f * sc, btnY, halfW, 20.0f * sc).toNearestInt());
 }
 
 void SDEQEditor::timerCallback()
@@ -1311,15 +1173,6 @@ void SDEQEditor::timerCallback()
     eqGraph.updateSpectrum(isSilent);
     updateControlStates();
 
-    // E2 (priority 18): partial repaints instead of a full repaint.
-    // The graph repaints itself; the editor repaints only the meter
-    // area, the sidebar dynamic-text area and the knob label
-    // rectangles. Buttons, the combo box and the sliders repaint
-    // themselves when updateControlStates() or their attachments
-    // change their state, and discrete actions (band select, preset,
-    // A/B, menus) still call the full repaint() at their call sites,
-    // so no display path goes stale. A render-scale (DPI) change
-    // invalidates the static cache and forces one full repaint.
     const float rs = juce::Component::getApproximateScaleFactorForComponent(this);
     if (staticCacheValid && std::abs(rs - cachedRenderScale) > 0.001f)
     {
@@ -1332,8 +1185,7 @@ void SDEQEditor::timerCallback()
     const float sc = L.sc;
     eqGraph.repaint();
     repaint(juce::Rectangle<float>(L.meterX, L.graphY, L.meterW, L.graphH).toNearestInt());
-    repaint(juce::Rectangle<float>(L.ox + 10.0f * sc, L.oy + 50.0f * sc,
-                                   144.0f * sc, 188.0f * sc).toNearestInt());
+    repaint(statusPillRect(L).toNearestInt().expanded(2));
     for (auto* knob : { &freqKnob, &gainKnob, &qKnob, &dynRngKnob, &dynThrKnob,
                         &atkKnob, &relKnob, &outKnob, &scaleKnob })
     {

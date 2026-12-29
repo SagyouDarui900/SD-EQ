@@ -690,7 +690,11 @@ public:
         const float fc = std::clamp(freqHz, 20.0f, static_cast<float>(sr * 0.45));
         const float w0 = 6.28318530718f * fc / static_cast<float>(sr);
         const float g = std::tan(0.5f * w0);
-        const float k = 1.0f / std::clamp(q, 0.15f, 12.0f);
+        // Match SVFBand's high-frequency Q decramping when soloing Bell / Notch /
+        // BandPass / AllPass (sTy == 0) so the monitor bandwidth stays aligned.
+        const float decramp = (sTy == 0 && w0 > 0.01f) ? (std::sin(w0) / w0) : 1.0f;
+        const float qEff = std::clamp(q * decramp, 0.15f, 12.0f);
+        const float k = 1.0f / qEff;
         tgt.a1 = 1.0f / (1.0f + g * (g + k));
         tgt.a2 = g * tgt.a1;
         tgt.a3 = g * tgt.a2;

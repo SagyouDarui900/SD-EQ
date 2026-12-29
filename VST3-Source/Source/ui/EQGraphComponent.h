@@ -16,6 +16,14 @@ public:
     static constexpr int kFftSize  = 1 << kFftOrder; // 4096
     static constexpr int kPts      = 110;
 
+    // Named graph palette constants (flat solid colours, no blur/gradients)
+    static inline const juce::Colour kEqTintCol    { 0xFFFFF3E3 };
+    static inline const juce::Colour kPostFillCol  { 0xFFE4E4E4 };
+    static inline const juce::Colour kCutFillCol   { 0xFFC6BEB7 };
+    static inline const juce::Colour kBoostFillCol { 0xFFFFB74D };
+    static inline const juce::Colour kPreLineCol   { 0xFF73685E };
+    static inline const juce::Colour kPostLineCol  { 0xFFADA6A0 };
+
     explicit EQGraphComponent(SDEQProcessor& proc, const RetroLookAndFeel& look)
         : processor(proc), lnfRef(look), palette(look.palette()), fft(kFftOrder)
     {
@@ -36,9 +44,25 @@ public:
     // Display range in dB (+/-): 18 (default), 12, or 30. The graph
     // mapping, grid, labels, hover readout, and drag/double-click gain
     // all follow it; the audio path is unaffected.
-    void setDisplayRange(float rangeDb) noexcept { displayRangeDb = rangeDb; repaint(); }
+    void setDisplayRange(float rangeDb) noexcept
+    {
+        if (displayRangeDb != rangeDb)
+        {
+            displayRangeDb = rangeDb;
+            bgCacheValid = false;
+            repaint();
+        }
+    }
     float getDisplayRange() const noexcept { return displayRangeDb; }
-    void setShowPianoKeys(bool v) noexcept { showPianoKeys = v; repaint(); }
+    void setShowPianoKeys(bool v) noexcept
+    {
+        if (showPianoKeys != v)
+        {
+            showPianoKeys = v;
+            bgCacheValid = false;
+            repaint();
+        }
+    }
     bool getShowPianoKeys() const noexcept { return showPianoKeys; }
 
     // Find the strongest pre-EQ spectrum peak near centreHz (within
@@ -86,36 +110,23 @@ public:
         computeCurve(postRing, specPostDisp);
     }
 
+    void resized() override { bgCacheValid = false; }
+
     void paint(juce::Graphics& g) override
     {
         const float sc = lnfRef.getUiScale();
-        const auto bounds = getLocalBounds().toFloat();
         const auto inner = innerBounds();
-
-        // Frame: edges snapped for the actual scaled width and stroked as
-        // a path, so the centreline sits on a pixel centre or boundary
-        // instead of straddling pixels. The rect is inset by half the
-        // width first so the stroke stays inside the component bounds,
-        // as the former drawRect did.
-        const float frameW = strokeWidth(kLineMid, sc);
-        auto frameRect = bounds.reduced(frameW * 0.5f);
-        frameRect.setX(snapForWidth(frameRect.getX(), frameW));
-        frameRect.setY(snapForWidth(frameRect.getY(), frameW));
-        frameRect.setRight(snapForWidth(frameRect.getRight(), frameW));
-        frameRect.setBottom(snapForWidth(frameRect.getBottom(), frameW));
-        juce::Path frame;
-        frame.addRectangle(frameRect);
-        g.setColour(palette.borderLine);
-        g.strokePath(frame, decorStroke(frameW));
-        g.setColour(palette.baseBg);
-        g.fillRect(inner);
-
         const float gx = inner.getX(), gy = inner.getY(), gw = inner.getWidth(), gh = inner.getHeight();
+        const float gBot = gy + gh;
         const float ly0 = dbToY(0.0f, gy, gh);
-        // Piano strip height (0 when off). The 13 px floor keeps the C
-        // labels (10.5 px font floor) inside the strip at the minimum
-        // window size.
+        const float renderScale = juce::Component::getApproximateScaleFactorForComponent(this);
+        const float hairW = 1.0f / renderScale;
         const float pianoStripH = showPianoKeys ? std::max(14.0f * sc, 13.0f) : 0.0f;
+
+        // Cached static background: outer frame, base fill, grid lines, registration marks, axis labels
+        ensureBgCache(renderScale);
+        if (bgCache.isValid())
+            g.drawImage(bgCache, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
 
         // 1. Evaluate EQ Curve (precompute EvalCoeffs per band & tan(pi*f/sr) per point)
         const float scaleMul = processor.getScaleMul();
@@ -123,16 +134,7 @@ public:
         const int numBands = processor.getNumBands();
         const double sr = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
         if (sr != cachedSr)
-        {
-            cachedSr = sr;
-            for (int pt = 0; pt <= kPts; ++pt)
-            {
-                const float tn = static_cast<float>(pt) / kPts;
-                const float fEv = 20.0f * std::exp(std::log(1000.0f) * tn);
-                wEvalTan[static_cast<size_t>(pt)] = std::tan(
-                    3.14159265359f * std::min(fEv, static_cast<float>(sr * 0.45)) / static_cast<float>(sr));
-            }
-        }
+            rebuildFreqTables(sr);
         bool hasMS = false;
         std::array<sd::dsp::BandParams, SDEQProcessor::kNumBands> bps;
         std::array<sd::dsp::SVFBand::EvalCoeffs, SDEQProcessor::kNumBands> evalCoeffs {};
@@ -188,12 +190,11 @@ public:
             eqFill.lineTo(gx + gw * (static_cast<float>(pt) / kPts), std::clamp(py1[static_cast<size_t>(pt)], gy, gy + gh));
         eqFill.lineTo(gx + gw, ly0);
         eqFill.closeSubPath();
-        g.setColour(juce::Colour(0xFFFFF3E3));
+        g.setColour(kEqTintCol);
         g.fillPath(eqFill);
 
         // 3. Post-EQ Silhouette + Cut (Cool Shadow) / Boost (Orange Cap)
         juce::Path postFill, preLine, postLine;
-        const float gBot = gy + gh;
         postFill.startNewSubPath(gx, gBot);
         for (int pt = 0; pt <= kPts; ++pt)
         {
@@ -206,16 +207,11 @@ public:
         }
         postFill.lineTo(gx + gw, gBot);
         postFill.closeSubPath();
-        g.setColour(juce::Colour(0xFFE4E4E4));
+        g.setColour(kPostFillCol);
         g.fillPath(postFill);
 
         if (showPre)
         {
-            // E1 (priority 9): join every segment quad into one Path per
-            // colour and fill twice in total, instead of building and
-            // filling up to 220 local Paths. The overlap order is fixed
-            // (cut first, boost over it), which matches the former
-            // per-segment order inside a crossing segment.
             juce::Path cutPath, boostPath;
             for (int pt = 0; pt < kPts; ++pt)
             {
@@ -238,74 +234,23 @@ public:
                     boostPath.lineTo(x1, yPre1); boostPath.lineTo(x0, yPre0); boostPath.closeSubPath();
                 }
             }
-            g.setColour(juce::Colour(0xFFC6BEB7));
+            g.setColour(kCutFillCol);
             g.fillPath(cutPath);
-            g.setColour(juce::Colour(0xFFFFB74D));
+            g.setColour(kBoostFillCol);
             g.fillPath(boostPath);
         }
 
-        // 4. Grid & Registration Marks
-        // Background grid lines stay 1 physical pixel wide at any display
-        // scale (they are not part of the decoration line-width
-        // hierarchy): the width is 1/renderScale logical units and each
-        // line centre is snapped in physical pixel space.
-        const float renderScale = juce::Component::getApproximateScaleFactorForComponent(this);
-        const float hairW = 1.0f / renderScale;
-        g.setColour(palette.borderLine);
-        for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
-        {
-            const float x = snapForWidthScaled(freqToX(f, gx, gw), hairW, renderScale);
-            g.drawLine(x, gy, x, gBot, hairW);
-        }
-        // Horizontal grid lines at +/-1/3 and +/-2/3 of the display
-        // range (+/-12 and +/-6 dB at the default +/-18 dB range).
-        const float rangeDb = displayRangeDb;
-        for (float db : { -rangeDb * 2.0f / 3.0f, -rangeDb / 3.0f, rangeDb / 3.0f, rangeDb * 2.0f / 3.0f })
-        {
-            const float y = snapForWidthScaled(dbToY(db, gy, gh), hairW, renderScale);
-            g.drawLine(gx, y, gx + gw, y, hairW);
-        }
-        g.setColour(palette.textMain);
-        {
-            const float y0 = snapForWidthScaled(ly0, hairW, renderScale);
-            g.drawLine(gx, y0, gx + gw, y0, hairW);
-            for (float f : { 100.0f, 1000.0f, 10000.0f })
-            {
-                const float rx = snapForWidthScaled(freqToX(f, gx, gw), hairW, renderScale);
-                g.drawLine(rx - 3.0f * sc, y0, rx + 3.0f * sc, y0, hairW);
-                g.drawLine(rx, y0 - 3.0f * sc, rx, y0 + 3.0f * sc, hairW);
-            }
-        }
-
-        // E3 (priority 5) + D4 (priority 4): axis-label rectangles scale
-        // with sc and follow the measured text width / font height, with
-        // the 10.5f floor on the font. The former fixed 28x12 / 24x12
-        // rectangles curtailed the text once the scaled font outgrew
-        // them (width from about sc 1.21, height from about sc 1.27).
-        {
-            const juce::Font axisFont = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc));
-            g.setFont(axisFont);
-            const float ah = axisFont.getHeight() * 1.3f;
-            auto axisW = [&](const char* t) { return axisFont.getStringWidthFloat(t) + 4.0f * sc; };
-            // With the piano strip on, the frequency labels move up by
-            // the strip height so they stay above the keys.
-            const float freqY = gBot - pianoStripH - ah - 1.0f * sc;
-            g.drawText("100", juce::Rectangle<float>(freqToX(100, gx, gw) + 3.0f * sc, freqY, axisW("100"), ah), juce::Justification::left);
-            g.drawText("1k",  juce::Rectangle<float>(freqToX(1000, gx, gw) + 3.0f * sc, freqY, axisW("1k"), ah), juce::Justification::left);
-            g.drawText("10k", juce::Rectangle<float>(freqToX(10000, gx, gw) + 3.0f * sc, freqY, axisW("10k"), ah), juce::Justification::left);
-            const juce::String gridLabel = juce::String(static_cast<int>(std::round(rangeDb * 2.0f / 3.0f)));
-            g.drawText("+" + gridLabel, juce::Rectangle<float>(gx + 4.0f * sc, dbToY(rangeDb * 2.0f / 3.0f, gy, gh) + 2.0f * sc, axisW("+12"), ah), juce::Justification::left);
-            g.drawText("0",   juce::Rectangle<float>(gx + 4.0f * sc, ly0 + 2.0f * sc, axisW("0"), ah), juce::Justification::left);
-            g.drawText("-" + gridLabel, juce::Rectangle<float>(gx + 4.0f * sc, dbToY(-rangeDb * 2.0f / 3.0f, gy, gh) - ah - 1.0f * sc, axisW("-12"), ah), juce::Justification::left);
-        }
+        // 4. Grid & Registration Marks (drawn over spectrum silhouettes for crispness;
+        //    use cached background layer for base fill, and crisp 1px overlay grid)
+        drawGridOverlay(g, inner, sc, renderScale, hairW, pianoStripH);
 
         // 5. Spectrum Contours & EQ Curves
         if (showPre)
         {
-            g.setColour(juce::Colour(0xFF73685E));
+            g.setColour(kPreLineCol);
             g.strokePath(preLine, decorStroke(strokeWidth(kLineSub, sc)));
         }
-        g.setColour(juce::Colour(0xFFADA6A0));
+        g.setColour(kPostLineCol);
         g.strokePath(postLine, decorStroke(strokeWidth(kLineSub, sc)));
 
         auto strokeArr = [&](const std::array<float, kPts + 1>& arr, juce::Colour col, float w)
@@ -481,8 +426,16 @@ public:
         }
     }
 
-    void mouseMove(const juce::MouseEvent& e) override { hoverPos = e.position; }
-    void mouseExit(const juce::MouseEvent&) override { hoverPos = { -1.0f, -1.0f }; }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        hoverPos = e.position;
+        repaintHoverRegion();
+    }
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        hoverPos = { -1.0f, -1.0f };
+        repaintHoverRegion();
+    }
 
     void mouseDown(const juce::MouseEvent& e) override
     {
@@ -537,7 +490,11 @@ public:
             {
                 const float nt = std::clamp((e.position.x - gx) / gw, 0.0f, 1.0f);
                 float nf = 20.0f * std::exp(std::log(1000.0f) * nt);
-                float ng = std::clamp((0.5f - (e.position.y - gy) / gh) * (2.0f * displayRangeDb), -18.0f, 18.0f);
+                // Account for Gain Scale so the new node spawns under the cursor (P1-1).
+                const float scaleMul = std::max(0.01f, processor.getScaleMul());
+                float ng = std::clamp(
+                    ((0.5f - (e.position.y - gy) / gh) * (2.0f * displayRangeDb)) / scaleMul,
+                    -18.0f, 18.0f);
                 if (e.mods.isAltDown())
                 {
                     // Spectrum Grab: snap to the strongest pre-EQ peak
@@ -747,32 +704,140 @@ private:
         });
     }
 
+    void rebuildFreqTables(double sr) noexcept
+    {
+        cachedSr = sr;
+        const float binHz = static_cast<float>(sr > 0.0 ? sr : 48000.0) / kFftSize;
+        for (int pt = 0; pt <= kPts; ++pt)
+        {
+            const float tn = static_cast<float>(pt) / kPts;
+            const float fEv = 20.0f * std::exp(std::log(1000.0f) * tn);
+            wEvalTan[static_cast<size_t>(pt)] = std::tan(
+                3.14159265359f * std::min(fEv, static_cast<float>(sr * 0.45)) / static_cast<float>(sr));
+            const float bf = std::clamp(fEv / binHz, 1.0f, static_cast<float>(kFftSize / 2 - 2));
+            const int b0 = static_cast<int>(bf);
+            binIdx[static_cast<size_t>(pt)] = b0;
+            binFrac[static_cast<size_t>(pt)] = bf - static_cast<float>(b0);
+            log2FreqRatio[static_cast<size_t>(pt)] = std::log2(fEv / 1000.0f);
+        }
+    }
+
+    void repaintHoverRegion()
+    {
+        const float sc = lnfRef.getUiScale();
+        const auto inner = innerBounds();
+        const float hh = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc)).getHeight() * 1.4f + 4.0f * sc;
+        repaint(juce::Rectangle<float>(inner.getX() + 30.0f * sc, inner.getY(),
+                                       std::min(220.0f * sc, inner.getWidth()), hh).toNearestInt().expanded(2));
+    }
+
+    void drawGridOverlay(juce::Graphics& g, const juce::Rectangle<float>& inner,
+                         float sc, float renderScale, float hairW, float pianoStripH) const
+    {
+        const float gx = inner.getX(), gy = inner.getY(), gw = inner.getWidth(), gh = inner.getHeight();
+        const float gBot = gy + gh;
+        const float ly0 = dbToY(0.0f, gy, gh);
+        g.setColour(palette.borderLine);
+        for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
+        {
+            const float x = snapForWidthScaled(freqToX(f, gx, gw), hairW, renderScale);
+            g.drawLine(x, gy, x, gBot, hairW);
+        }
+        const float rangeDb = displayRangeDb;
+        for (float db : { -rangeDb * 2.0f / 3.0f, -rangeDb / 3.0f, rangeDb / 3.0f, rangeDb * 2.0f / 3.0f })
+        {
+            const float y = snapForWidthScaled(dbToY(db, gy, gh), hairW, renderScale);
+            g.drawLine(gx, y, gx + gw, y, hairW);
+        }
+        g.setColour(palette.textMain);
+        {
+            const float y0 = snapForWidthScaled(ly0, hairW, renderScale);
+            g.drawLine(gx, y0, gx + gw, y0, hairW);
+            for (float f : { 100.0f, 1000.0f, 10000.0f })
+            {
+                const float rx = snapForWidthScaled(freqToX(f, gx, gw), hairW, renderScale);
+                g.drawLine(rx - 3.0f * sc, y0, rx + 3.0f * sc, y0, hairW);
+                g.drawLine(rx, y0 - 3.0f * sc, rx, y0 + 3.0f * sc, hairW);
+            }
+        }
+        const juce::Font axisFont = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc));
+        g.setFont(axisFont);
+        const float ah = axisFont.getHeight() * 1.3f;
+        auto axisW = [&](const char* t) { return axisFont.getStringWidthFloat(t) + 4.0f * sc; };
+        const float freqY = gBot - pianoStripH - ah - 1.0f * sc;
+        g.drawText("100", juce::Rectangle<float>(freqToX(100, gx, gw) + 3.0f * sc, freqY, axisW("100"), ah), juce::Justification::left);
+        g.drawText("1k",  juce::Rectangle<float>(freqToX(1000, gx, gw) + 3.0f * sc, freqY, axisW("1k"), ah), juce::Justification::left);
+        g.drawText("10k", juce::Rectangle<float>(freqToX(10000, gx, gw) + 3.0f * sc, freqY, axisW("10k"), ah), juce::Justification::left);
+        const juce::String gridLabel = juce::String(static_cast<int>(std::round(rangeDb * 2.0f / 3.0f)));
+        g.drawText("+" + gridLabel, juce::Rectangle<float>(gx + 4.0f * sc, dbToY(rangeDb * 2.0f / 3.0f, gy, gh) + 2.0f * sc, axisW("+12"), ah), juce::Justification::left);
+        g.drawText("0",   juce::Rectangle<float>(gx + 4.0f * sc, ly0 + 2.0f * sc, axisW("0"), ah), juce::Justification::left);
+        g.drawText("-" + gridLabel, juce::Rectangle<float>(gx + 4.0f * sc, dbToY(-rangeDb * 2.0f / 3.0f, gy, gh) - ah - 1.0f * sc, axisW("-12"), ah), juce::Justification::left);
+    }
+
+    void ensureBgCache(float renderScale)
+    {
+        if (bgCacheValid && bgCacheW == getWidth() && bgCacheH == getHeight()
+            && std::abs(renderScale - bgCacheScale) <= 0.001f
+            && bgCacheRange == displayRangeDb && bgCacheKeys == showPianoKeys)
+            return;
+
+        const int w = juce::jmax(1, juce::roundToInt(static_cast<float>(getWidth()) * renderScale));
+        const int h = juce::jmax(1, juce::roundToInt(static_cast<float>(getHeight()) * renderScale));
+        bgCache = juce::Image(juce::Image::ARGB, w, h, true);
+        juce::Graphics ig(bgCache);
+        ig.addTransform(juce::AffineTransform::scale(renderScale));
+
+        const float sc = lnfRef.getUiScale();
+        const auto bounds = getLocalBounds().toFloat();
+        const auto inner = innerBounds();
+        const float frameW = strokeWidth(kLineMid, sc);
+        auto frameRect = bounds.reduced(frameW * 0.5f);
+        frameRect.setX(snapForWidth(frameRect.getX(), frameW));
+        frameRect.setY(snapForWidth(frameRect.getY(), frameW));
+        frameRect.setRight(snapForWidth(frameRect.getRight(), frameW));
+        frameRect.setBottom(snapForWidth(frameRect.getBottom(), frameW));
+        juce::Path frame;
+        frame.addRectangle(frameRect);
+        ig.setColour(palette.borderLine);
+        ig.strokePath(frame, decorStroke(frameW));
+        ig.setColour(palette.baseBg);
+        ig.fillRect(inner);
+
+        bgCacheW = getWidth();
+        bgCacheH = getHeight();
+        bgCacheScale = renderScale;
+        bgCacheRange = displayRangeDb;
+        bgCacheKeys = showPianoKeys;
+        bgCacheValid = true;
+    }
+
     void computeCurve(const std::array<float, kFftSize>& ring, std::array<float, kPts + 1>& disp)
     {
+        const double sr = processor.getSampleRate() > 0 ? processor.getSampleRate() : 48000.0;
+        if (sr != cachedSr)
+            rebuildFreqTables(sr);
+
         for (int i = 0; i < kFftSize; ++i)
         {
             fftData[static_cast<size_t>(i * 2)]     = ring[static_cast<size_t>(i)] * window[static_cast<size_t>(i)];
             fftData[static_cast<size_t>(i * 2 + 1)] = 0.0f;
         }
         fft.performRealOnlyForwardTransform(fftData.data(), true);
-        const float binHz = static_cast<float>(processor.getSampleRate() > 0 ? processor.getSampleRate() : 48000.0) / kFftSize;
         const float tiltSlope = (tiltMode == 1) ? 4.5f : (tiltMode == 2) ? 3.0f : 0.0f;
         std::array<float, kPts + 1> tmp {};
         for (int i = 0; i <= kPts; ++i)
         {
-            const float tn = static_cast<float>(i) / kPts;
-            const float fEv = 20.0f * std::exp(std::log(1000.0f) * tn);
-            const float bf = std::clamp(fEv / binHz, 1.0f, static_cast<float>(kFftSize / 2 - 2));
-            const int b0 = static_cast<int>(bf);
-            const float fr = bf - b0;
+            const auto idx = static_cast<size_t>(i);
+            const int b0 = binIdx[idx];
+            const float fr = binFrac[idx];
             const float m0 = std::hypot(fftData[static_cast<size_t>(b0 * 2)], fftData[static_cast<size_t>(b0 * 2 + 1)]);
             const float m1 = std::hypot(fftData[static_cast<size_t>((b0 + 1) * 2)], fftData[static_cast<size_t>((b0 + 1) * 2 + 1)]);
             const float mag = m0 + (m1 - m0) * fr;
-            if (mag < 0.0000056f) tmp[static_cast<size_t>(i)] = -72.0f;
+            if (mag < 0.0000056f) tmp[idx] = -72.0f;
             else
             {
-                const float tiltDb = tiltSlope * std::log2(fEv / 1000.0f);
-                tmp[static_cast<size_t>(i)] = std::clamp(20.0f * std::log10(mag) + tiltDb + 6.0f, -72.0f, 0.0f);
+                const float tiltDb = tiltSlope * log2FreqRatio[idx];
+                tmp[idx] = std::clamp(20.0f * std::log10(mag) + tiltDb + 6.0f, -72.0f, 0.0f);
             }
         }
         for (int i = 0; i <= kPts; ++i)
@@ -790,7 +855,13 @@ private:
     std::array<float, kFftSize> window {}, preRing {}, postRing {};
     std::array<float, kFftSize * 2> fftData {};
     std::array<float, kPts + 1> specPreDisp {}, specPostDisp {}, wEvalTan {};
+    std::array<int, kPts + 1> binIdx {};
+    std::array<float, kPts + 1> binFrac {}, log2FreqRatio {};
     double cachedSr = 0.0;
+    juce::Image bgCache;
+    int bgCacheW = 0, bgCacheH = 0;
+    float bgCacheScale = 0.0f, bgCacheRange = 18.0f;
+    bool bgCacheKeys = false, bgCacheValid = false;
     juce::RangedAudioParameter* dragFreqParam = nullptr;
     juce::RangedAudioParameter* dragYParam = nullptr;
     int selectedBand = 0, dragBand = -1, tiltMode = 1;

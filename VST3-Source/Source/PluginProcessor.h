@@ -102,9 +102,11 @@ public:
     void toggleAB();
     void copyCurrentToOtherAB();
     bool isSlotBActive() const noexcept { return slotBActive; }
+    bool consumeOutputClipped() noexcept { return outputClipped.exchange(false, std::memory_order_relaxed); }
 
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f }, deltaMidDb { 0.0f }, deltaSideDb { 0.0f }, autoGainDb { 0.0f };
+    std::atomic<bool> outputClipped { false };
 
 private:
     void processInternal(juce::AudioBuffer<float>& buffer, bool hostBypassed);
@@ -151,6 +153,7 @@ private:
     bool bypassSettledResetDone = true;
 
     juce::ValueTree otherSlotState;
+    int otherSlotProgram = 0;
     bool slotBActive = false;
 
     std::atomic<int> soloBandIdx { 0 };
