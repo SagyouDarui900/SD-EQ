@@ -12,20 +12,20 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 
 ## Features
 
-- **Band count**: Initial 6 bands. JSFX supports up to 20 bands, VST3 supports up to 24 bands. The JSFX limit comes from REAPER's 256-slider limit: 20 bands x 12 sliders + 1 band-count slider + 5 globals = 246 sliders. VST3 has 319 parameters (24 bands x 13 + 6 globals + 1 band count).
+- **Band count**: Initial 6 bands. JSFX supports up to 20 bands, VST3 supports up to 24 bands. The JSFX limit comes from REAPER's 256-slider limit: 20 bands x 12 sliders + 1 band-count slider + 5 globals + 2 UI sliders = 248 sliders. VST3 exposes 475 parameters (24 bands x 13 + 24 bands x 6 + 6 globals + 1 band count + 12 feature globals).
 - **8 filter types**: `BELL`, `LSHF` (Low Shelf), `HSHF` (High Shelf), `HPF` (High Pass), `LPF` (Low Pass), `NTCH` (Notch), `BPF` (Band Pass), `APF` (All Pass).
 - **Slope selection**: HPF and LPF slopes are `6 / 12 / 24 / 48 dB/oct` in JSFX and `6 / 12 / 18 / 24 / 36 / 48 dB/oct` in VST3.
-- **Slope cascade (by design)**: The 24 dB, 36 dB, and 48 dB slopes repeat same-Q stages (2 stages for 24 dB, 3 stages for 36 dB, 4 stages for 48 dB). With Q at 0.7071, attenuation at the cutoff frequency is -6 dB at 24 dB, -9 dB at 36 dB, and -12 dB at 48 dB, unlike a Butterworth alignment (-3 dB). With Q at 0.7071, the 24 dB cascade equals LR4 (Linkwitz-Riley 4th order), and 48 dB equals two LR4 stages in series (8th order). There is no selectable Butterworth/LR4 parameter.
-- **TPT SVF DSP with decramping**: Uses Zavalishin's trapezoidal State Variable Filter topology. Q is decramped near Nyquist with `sin(ω0)/ω0`. Parameter smoothing is about 5 ms. Latency is 0 samples in the JSFX version and a fixed 32 samples in the VST3 version (compensation for the Character 2x oversampling, in all modes). Decramping applies to Bell, Shelf, Notch, Band Pass, and All Pass. It does not apply to HPF and LPF: applying it would lower their Q too much at high frequencies, so their effective Q rises at high frequencies.
+- **Slope cascade and Butterworth option**: By default, the 24 dB, 36 dB, and 48 dB slopes repeat same-Q stages (2 stages for 24 dB, 3 stages for 36 dB, 4 stages for 48 dB). With Q at 0.7071, attenuation at the cutoff frequency is -6 dB at 24 dB, -9 dB at 36 dB, and -12 dB at 48 dB (24 dB equals LR4, 48 dB equals two LR4 stages in series). In VST3, enabling `bw_slope` switches to a Butterworth alignment (-3 dB).
+- **TPT SVF DSP with decramping**: Uses Zavalishin's trapezoidal State Variable Filter topology. Q is decramped near Nyquist with `sin(ω0)/ω0`. Parameter smoothing is about 5 ms. Latency is 0 samples in the JSFX version and a fixed 32 samples in the VST3 version (compensation for the Character 2x oversampling, in all modes). By default, decramping applies to Bell, Shelf, Notch, Band Pass, and All Pass, and not to HPF and LPF. In VST3, enabling `decramp_hplp` applies decramping to HPF and LPF as well.
 - **Output safety clamp**: When the EQ is enabled, the output is clamped to ±4.0 (about +12 dBFS).
 - **Per-band dynamic EQ**: Threshold, Range, Attack, Release, internal / external sidechain (channels 3/4), and sidechain pre-filters (in VST3: `Full`, `Sub <120Hz`, `Low <250Hz`, `Mid 250Hz-4k`, `High >4kHz`, `De-Ess >6kHz`).
 - **Stereo / M-S processing**: Each band routes to `Stereo`, `Mid`, `Side`, `Left`, or `Right`.
-- **Real-time analyzer and metering**: Pre/post FFT spectrum with cut/boost delta fills, `FRZ` (Freeze), tilt selection (`+4.5 dB`, `+3.0 dB`, `0 dB`), envelope scope, and `L/R` / `dM/dS` meters. The FFT analyzer uses 4096 points (VST3; JSFX uses 2048 points).
+- **Real-time analyzer and metering**: Pre/post FFT spectrum with cut/boost delta fills, `FRZ` (Freeze), tilt selection (`+4.5 dB`, `+3.0 dB`, `0 dB`), envelope scope, and `L/R` / `dM/dS` meters. The VST3 FFT analyzer defaults to 4096 points (`fft_size`: `2048 / 4096 / 8192`; `spec_mode`: `Mid / Side / L / R`); JSFX uses 2048 points.
 - **Display range** (VST3): Switch the graph display range between `±18 dB`, `±12 dB`, and `±30 dB` (the `±18` button in the header). Display only; the audio path and the band gain range (±18 dB) are unaffected.
 - **Piano roll display** (VST3): Show a piano keyboard along the bottom of the graph (the `KEYS` button in the header). The keys follow the 20 Hz to 20 kHz log frequency axis and label the C notes.
 - **Spectrum Grab** (VST3): `Alt` + double-click on empty graph area snaps the frequency to the strongest pre-EQ spectrum peak within +/-1 octave of the cursor and enables a Bell band at 0 dB gain. With a silent spectrum, the cursor frequency is used.
 - **Global controls**: Output Gain, Gain Scale, Auto Gain, Bypass, Character Mode (`CLN` / `SBT` / `WRM` in VST3), A/B Compare (VST3), and 13 factory presets.
-- **Auto Gain**: Evaluates 24 logarithmically spaced points from 80 Hz to 10 kHz. HP/LP bands are excluded from the evaluation. Compensation is limited to ±12 dB. Only static gain is evaluated; gain changes from dynamic EQ are not included.
+- **Auto Gain**: Evaluates 24 logarithmically spaced points from 80 Hz to 10 kHz. HP/LP bands are excluded from the evaluation. Compensation is limited to ±12 dB. By default only static gain is evaluated; enabling `auto_gain_dyn` in VST3 includes live dynamic EQ gain reduction.
 - **UI**: Uses the Audiowide and Share Tech Mono fonts. Colors use a fixed Light / Orange palette. There is no theme switch.
 
 ## Glossary
@@ -96,6 +96,12 @@ In parameter IDs, `bN` is the band number (`1 〜 24` in VST3, `1 〜 20` in JSF
 | `bN_dyn_rel` | Band N Dyn Release | `10.0 〜 1000.0 ms` | `80.0 ms` | Dynamic EQ release time |
 | `bN_ext_sc` | Band N Ext SC | `Off` = internal, `On` = external (channels 3/4) | `Off` | Detection signal for dynamic EQ |
 | `bN_sc_flt` | Band N SC Filter | `0=Full, 1=Sub <120Hz, 2=Low <250Hz, 3=Mid 250Hz-4k, 4=High >4kHz, 5=De-Ess >6kHz` | `Full` | Pre-filter for the sidechain detection signal (VST3 only) |
+| `bN_dyn_knee` | Band N Dyn Knee | `0.0 to 12.0 dB` | `0.0 dB` | Soft-knee width for dynamic EQ (VST3 only) |
+| `bN_dyn_ratio` | Band N Dyn Ratio | `1.0 to 20.0` | `1.0` | Dynamic EQ ratio (VST3 only) |
+| `bN_dyn_rms` | Band N Dyn RMS Detect | `On` / `Off` | `Off` | Switches dynamic EQ detection to RMS (VST3 only) |
+| `bN_dyn_cut` | Band N Dyn Cut Depth | `0.00 to 4.00` | `0.00` | Dynamic cutoff excursion depth for HPF / LPF (VST3 only) |
+| `bN_sc_hp` | Band N SC HP Freq | `0 to 20000 Hz` | `0 Hz` | Per-band sidechain HPF frequency (0 disables, VST3 only) |
+| `bN_sc_lp` | Band N SC LP Freq | `0 to 20000 Hz` | `0 Hz` | Per-band sidechain LPF frequency (0 disables, VST3 only) |
 
 ### Global parameters
 
@@ -108,6 +114,18 @@ In parameter IDs, `bN` is the band number (`1 〜 24` in VST3, `1 〜 20` in JSF
 | `auto_gain` | Auto Gain | `On` / `Off` | `Off` | Automatic compensation for EQ volume changes |
 | `char_mode` | Character Mode | `0=CLN, 1=SBT, 2=WRM` | `CLN` | Character mode for tone (VST3 only; when `SBT` / `WRM`, internal EQ processing continues while bypassed to keep filter history seamless) |
 | `num_bands` | Number of Bands | `1 〜 24` (`1 〜 20` in JSFX) | `6` | Number of bands processed |
+| `bw_slope` | Butterworth Slope | `On` / `Off` | `Off` | Enables Butterworth (-3 dB) HPF / LPF slopes (VST3 only) |
+| `decramp_hplp` | HP/LP Decramp | `On` / `Off` | `Off` | Applies Q decramping to HPF / LPF (VST3 only) |
+| `char_drive` | Character Drive | `0.00 to 2.00` | `1.00` | Drive amount for the Character stage (VST3 only) |
+| `char_mix` | Character Mix | `0 to 100 %` | `100 %` | Wet mix of the Character stage (VST3 only) |
+| `char_pos` | Character Position | `0=Post-EQ, 1=Pre-EQ` | `Post-EQ` | Insertion point of the Character stage (VST3 only) |
+| `wet_dry` | Wet/Dry Mix | `0 to 100 %` | `100 %` | Overall EQ Wet / Dry mix (VST3 only) |
+| `sc_listen` | SC Listen | `On` / `Off` | `Off` | Auditions the sidechain detection signal (VST3 only) |
+| `sc_listen_band` | SC Listen Band | `0 to 23` (displayed `Band 1 to 24`) | `0` (`Band 1`) | Band monitored by `sc_listen` (VST3 only) |
+| `delta_listen` | Delta Listen | `On` / `Off` | `Off` | Auditions the difference signal (`wet - dry`, VST3 only) |
+| `auto_gain_dyn` | Auto Gain Dynamic GR | `On` / `Off` | `Off` | Includes live dynamic EQ GR in `auto_gain` (VST3 only) |
+| `fft_size` | FFT Size | `0=2048, 1=4096, 2=8192` | `4096` | Spectrum analyzer FFT size (VST3 only) |
+| `spec_mode` | Spectrum Mode | `0=Mid, 1=Side, 2=L, 3=R` | `Mid` | Spectrum analyzer channel mode (VST3 only) |
 
 ## Factory Presets
 

@@ -531,8 +531,8 @@ public:
             const juce::Font legFont = lnfRef.monoFont(juce::jmax(10.5f, 10.5f * sc));
             g.setFont(legFont);
             const float lh = legFont.getHeight() * 1.3f;
-            const float tw = juce::jmax(legFont.getStringWidthFloat("M/L"),
-                                        legFont.getStringWidthFloat("S/R")) + 2.0f * sc;
+            const float tw = juce::jmax(juce::GlyphArrangement::getStringWidth(legFont, "M/L"),
+                                        juce::GlyphArrangement::getStringWidth(legFont, "S/R")) + 2.0f * sc;
             const float swW = 8.0f * sc, swH = 3.0f * sc;
             const float gapST = 2.0f * sc, gapG = 6.0f * sc;
             const float totalW = 2.0f * (swW + gapST + tw) + gapG;
@@ -597,7 +597,7 @@ public:
             for (int m = 24; m <= 132; m += 12)
             {
                 const juce::String label = "C" + juce::String(m / 12 - 1);
-                const float w = keyFont.getStringWidthFloat(label) + 2.0f * sc;
+                const float w = juce::GlyphArrangement::getStringWidth(keyFont, label) + 2.0f * sc;
                 const float x = keyCentreX(m) - w * 0.5f;
                 if (x + w > gx + gw) break;
                 g.drawText(label, juce::Rectangle<float>(x, pStripY, w, pianoStripH), juce::Justification::centred);
@@ -706,7 +706,7 @@ public:
                 // E3/D4: measured, scaled tag rectangle with the font floor.
                 const juce::Font tagFont = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc));
                 g.setFont(tagFont);
-                const float tw = tagFont.getStringWidthFloat(tag) + 2.0f * sc;
+                const float tw = juce::GlyphArrangement::getStringWidth(tagFont, tag) + 2.0f * sc;
                 const float th = tagFont.getHeight() * 1.3f;
                 const float tx = juce::jmin(nx + rad + 2.0f * sc, gx + gw - tw);
                 const float tyTag = juce::jlimit(gy, gBot - th, ny - th * 0.5f);
@@ -741,7 +741,7 @@ public:
             // 180x14 rectangle curtailed the text at sc != 1.
             const juce::Font hoverFont = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc));
             g.setFont(hoverFont);
-            const float hw = juce::jmin(hoverFont.getStringWidthFloat(txt) + 4.0f * sc,
+            const float hw = juce::jmin(juce::GlyphArrangement::getStringWidth(hoverFont, txt) + 4.0f * sc,
                                         juce::jmax(0.0f, gw - 38.0f * sc));
             const float hh = hoverFont.getHeight() * 1.3f;
             g.drawText(txt, juce::Rectangle<float>(gx + 34.0f * sc, gy + 2.0f * sc, hw, hh), juce::Justification::left);
@@ -1277,7 +1277,7 @@ private:
         const juce::Font axisFont = lnfRef.monoFont(juce::jmax(10.5f, 11.0f * sc));
         g.setFont(axisFont);
         const float ah = axisFont.getHeight() * 1.3f;
-        auto axisW = [&](const char* t) { return axisFont.getStringWidthFloat(t) + 4.0f * sc; };
+        auto axisW = [&](const char* t) { return juce::GlyphArrangement::getStringWidth(axisFont, t) + 4.0f * sc; };
         const float freqY = gBot - pianoStripH - ah - 1.0f * sc;
         g.drawText("100", juce::Rectangle<float>(freqToX(100, gx, gw) + 3.0f * sc, freqY, axisW("100"), ah), juce::Justification::left);
         g.drawText("1k",  juce::Rectangle<float>(freqToX(1000, gx, gw) + 3.0f * sc, freqY, axisW("1k"), ah), juce::Justification::left);

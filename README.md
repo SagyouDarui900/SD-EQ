@@ -15,17 +15,17 @@ SD-EQ は、REAPER 用 JSFX と VST3 の両方で動作するパラメトリッ�
 - **バンド数の変更**: 初期 6 バンド。JSFX は最大 20 バンド、VST3 は最大 24 バンドです。JSFX の上限は、REAPER の 256 スライダー制限によります。20 バンド × 12 スライダー + バンド数スライダー 1 個 + グローバル 5 個 + UI 2 個（表示レンジ、ピアノロール）= 248 スライダーです。VST3 は 475 パラメータです（24 バンド × 13 + 24 バンド × 6 + グローバル 6 個 + バンド数 1 個 + 機能グローバル 12 個）。
 - **8 種類のフィルタタイプ**: `BELL`、`LSHF`（ローシェルフ）、`HSHF`（ハイシェルフ）、`HPF`（ハイパス）、`LPF`（ローパス）、`NTCH`（ノッチ）、`BPF`（バンドパス）、`APF`（オールパス）。
 - **スロープの選択**: HPF と LPF のスロープは、JSFX が `6 / 12 / 24 / 48 dB/oct`、VST3 が `6 / 12 / 18 / 24 / 36 / 48 dB/oct` です。
-- **スロープのカスケード（仕様）**: 24 dB、36 dB、48 dB のスロープは、同じ Q の段を繰り返します（24 dB は 2 段、36 dB は 3 段、48 dB は 4 段）。Q が 0.7071 のとき、カットオフ周波数での減衰は 24 dB で −6 dB、36 dB で −9 dB、48 dB で −12 dB です。バターワース特性（−3 dB）とは異なります。Q が 0.7071 のとき、24 dB のカスケードは LR4（Linkwitz-Riley 4次）と等しく、48 dB は LR4 を 2 段重ねた 8 次相当になります。バターワース／LR4 の選択式パラメータはありません。
-- **TPT SVF DSP とデクランピング**: Zavalishin の台形型ステート・バリアブル・フィルタ（SVF）を使います。ナイキスト周波数付近では `sin(ω0)/ω0` による Q のデクランピングを行います。パラメータの平滑化は約 5 ms です。レイテンシは JSFX 版が 0 サンプル、VST3 版が固定 32 サンプルです（Character の 2x オーバーサンプリング補償のため、全モード共通）。デクランピングは Bell、Shelf、Notch、Band Pass、All Pass に適用します。HPF と LPF には適用しません。適用すると高域での Q が下がりすぎるためです。そのため HPF と LPF の実効 Q は高域で上がります。
+- **スロープのカスケードとバターワース選択**: 既定では 24 dB、36 dB、48 dB のスロープは同じ Q の段を繰り返します（24 dB は 2 段、36 dB は 3 段、48 dB は 4 段）。Q が 0.7071 のとき、カットオフ周波数での減衰は 24 dB で −6 dB、36 dB で −9 dB、48 dB で −12 dB です（24 dB は LR4 相当、48 dB は 8 次相当）。VST3 では `bw_slope` をオンにすると Butterworth 特性（−3 dB）へ切り替えられます。
+- **TPT SVF DSP とデクランピング**: Zavalishin の台形型ステート・バリアブル・フィルタ（SVF）を使います。ナイキスト周波数付近では `sin(ω0)/ω0` による Q のデクランピングを行います。パラメータの平滑化は約 5 ms です。レイテンシは JSFX 版が 0 サンプル、VST3 版が固定 32 サンプルです（Character の 2x オーバーサンプリング補償のため、全モード共通）。既定ではデクランピングは Bell、Shelf、Notch、Band Pass、All Pass に適用し、HPF と LPF には適用しません。VST3 では `decramp_hplp` をオンにすると HPF と LPF にもデクランピングを適用できます。
 - **出力の安全クランプ**: EQ が有効な場合、出力は ±4.0（約 +12 dBFS）にクランプします。
 - **バンドごとのダイナミック EQ**: しきい値、レンジ、アタック、リリース、内部サイドチェイン / 外部サイドチェイン（チャンネル 3/4）、サイドチェイン・プリフィルタ（VST3 では `Full`、`Sub <120Hz`、`Low <250Hz`、`Mid 250Hz-4k`、`High >4kHz`、`De-Ess >6kHz`）を設定できます。
 - **ステレオ / M-S 処理**: バンドごとに `Stereo`、`Mid`、`Side`、`Left`、`Right` のルーティングを選べます。
-- **リアルタイムアナライザとメーター**: プリ / ポスト FFT スペクトラム（カット / ブーストの差分表示）、`FRZ`（フリーズ）、チルト選択（`+4.5 dB`、`+3.0 dB`、`0 dB`）、エンベロープスコープ、`L/R` / `dM/dS` メーターを備えます。FFT アナライザは 4096 点です（VST3。JSFX は 2048 点です）。
+- **リアルタイムアナライザとメーター**: プリ / ポスト FFT スペクトラム（カット / ブーストの差分表示）、`FRZ`（フリーズ）、チルト選択（`+4.5 dB`、`+3.0 dB`、`0 dB`）、エンベロープスコープ、`L/R` / `dM/dS` メーターを備えます。FFT アナライザは VST3 が既定 `4096` 点（`fft_size` で `2048 / 4096 / 8192` 切替可、表示対象は `spec_mode` で `Mid / Side / L / R` 切替可）、JSFX は `2048` 点です。
 - **表示レンジ切替**: グラフの表示レンジを `±18 dB`、`±12 dB`、`±30 dB` で切り替えます（VST3 はヘッダーの `±18` ボタン、JSFX はヘッダーの `±18` ピルまたはスライダー 247）。表示だけの変更で、音声処理とバンドのゲイン範囲（±18 dB）には影響しません。
 - **ピアノロール表示**: グラフ下部にピアノ鍵盤を表示します（VST3 はヘッダーの `KEYS` ボタン、JSFX はヘッダーの `KEYS` ピルまたはスライダー 248）。鍵盤は 20 Hz から 20 kHz の対数周波数軸に沿い、C の音名を表示します。
 - **Spectrum Grab**: グラフの空き部分を `Alt` + ダブルクリックすると、カーソル付近 ±1 オクターブで最も強いプリ EQ スペクトラムのピークに周波数を合わせ、ゲイン 0 dB の Bell バンドを有効化します。スペクトラムが無音の場合はカーソルの周波数を使います。
 - **グローバル制御**: Output Gain、Gain Scale、Auto Gain、Bypass、Character Mode（VST3 では `CLN` / `SBT` / `WRM`）、A/B 比較（VST3）、13 個のファクトリープリセット。
-- **Auto Gain**: 80 Hz から 10 kHz までの対数間隔 24 点で評価します。HP/LP バンドは評価から除外します。補償は ±12 dB に制限します。静的なゲインだけを評価し、ダイナミック EQ によるゲイン変化は含みません。
+- **Auto Gain**: 80 Hz から 10 kHz までの対数間隔 24 点で評価します。HP/LP バンドは評価から除外します。補償は ±12 dB に制限します。既定では静的なゲインだけを評価し、VST3 の `auto_gain_dyn` をオンにするとダイナミック EQ のライブ GR も補償に含めます。
 - **UI**: Audiowide と Share Tech Mono のフォントを使います。配色は Light / Orange 固定パレットです。テーマ切替はありません。
 
 ## 用語説明
@@ -105,6 +105,12 @@ JSFX は 248 スライダーを公開します。内訳は、バンドパラメ�
 | `bN_dyn_rel` | Band N Dyn Release | `10.0 〜 1000.0 ms` | `80.0 ms` | ダイナミック EQ のリリース時間 |
 | `bN_ext_sc` | Band N Ext SC | `オフ` = 内部、`オン` = 外部（チャンネル 3/4） | `オフ` | ダイナミック EQ の検出信号の選択 |
 | `bN_sc_flt` | Band N SC Filter | `0=Full、1=Sub <120Hz、2=Low <250Hz、3=Mid 250Hz-4k、4=High >4kHz、5=De-Ess >6kHz` | `Full` | サイドチェイン検出信号のプリフィルタ（VST3 のみ） |
+| `bN_dyn_knee` | Band N Dyn Knee | `0.0 〜 12.0 dB` | `0.0 dB` | ダイナミック EQ のソフトニー幅（VST3 のみ） |
+| `bN_dyn_ratio` | Band N Dyn Ratio | `1.0 〜 20.0` | `1.0` | ダイナミック EQ のレシオ（VST3 のみ） |
+| `bN_dyn_rms` | Band N Dyn RMS Detect | `オン` / `オフ` | `オフ` | RMS 検出への切替（VST3 のみ） |
+| `bN_dyn_cut` | Band N Dyn Cut Depth | `0.00 〜 4.00` | `0.00` | HPF / LPF の動的カットオフ移動量（VST3 のみ） |
+| `bN_sc_hp` | Band N SC HP Freq | `0 〜 20000 Hz` | `0 Hz` | サイドチェイン用個別 HPF 周波数（0 で無効、VST3 のみ） |
+| `bN_sc_lp` | Band N SC LP Freq | `0 〜 20000 Hz` | `0 Hz` | サイドチェイン用個別 LPF 周波数（0 で無効、VST3 のみ） |
 
 ### グローバルパラメータ
 
@@ -117,6 +123,18 @@ JSFX は 248 スライダーを公開します。内訳は、バンドパラメ�
 | `auto_gain` | Auto Gain | `オン` / `オフ` | `オフ` | EQ による音量変化の自動補償 |
 | `char_mode` | Character Mode | `0=CLN、1=SBT、2=WRM` | `CLN` | 音色のキャラクターモード（VST3 のみ。`SBT` / `WRM` のときはバイパス中も履歴維持のため内部処理・CPU 消費を継続します） |
 | `num_bands` | Number of Bands | `1 〜 24`（JSFX は `1 〜 20`） | `6` | 処理するバンド数 |
+| `bw_slope` | Butterworth Slope | `オン` / `オフ` | `オフ` | HPF / LPF の Butterworth スロープ（−3 dB）切替（VST3 のみ） |
+| `decramp_hplp` | HP/LP Decramp | `オン` / `オフ` | `オフ` | HPF / LPF への Q デクランピング適用（VST3 のみ） |
+| `char_drive` | Character Drive | `0.00 〜 2.00` | `1.00` | Character 飽和段のドライブ量（VST3 のみ） |
+| `char_mix` | Character Mix | `0 〜 100 %` | `100 %` | Character 飽和段のウェット混合率（VST3 のみ） |
+| `char_pos` | Character Position | `0=Post-EQ、1=Pre-EQ` | `Post-EQ` | Character 段の挿入位置（VST3 のみ） |
+| `wet_dry` | Wet/Dry Mix | `0 〜 100 %` | `100 %` | EQ 全体の Wet / Dry 混合率（VST3 のみ） |
+| `sc_listen` | SC Listen | `オン` / `オフ` | `オフ` | サイドチェイン検出信号の試聴（VST3 のみ） |
+| `sc_listen_band` | SC Listen Band | `0 〜 23`（表示 `Band 1 〜 24`） | `0`（`Band 1`） | `sc_listen` で試聴する対象バンド（VST3 のみ） |
+| `delta_listen` | Delta Listen | `オン` / `オフ` | `オフ` | 差分信号（`wet - dry`）の試聴（VST3 のみ） |
+| `auto_gain_dyn` | Auto Gain Dynamic GR | `オン` / `オフ` | `オフ` | `auto_gain` にダイナミック EQ のライブ GR を含める（VST3 のみ） |
+| `fft_size` | FFT Size | `0=2048、1=4096、2=8192` | `4096` | スペクトラムアナライザの FFT 点数（VST3 のみ） |
+| `spec_mode` | Spectrum Mode | `0=Mid、1=Side、2=L、3=R` | `Mid` | スペクトラムアナライザの表示チャンネル（VST3 のみ） |
 
 ## プリセット一覧
 

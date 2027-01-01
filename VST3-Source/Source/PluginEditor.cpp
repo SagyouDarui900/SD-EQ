@@ -1524,7 +1524,7 @@ void SDEQEditor::drawStaticLayer(juce::Graphics& g)
 
         auto drawLabel = [&](const juce::String& label, float y)
         {
-            const float lw = lrFont.getStringWidthFloat(label);
+            const float lw = juce::GlyphArrangement::getStringWidth(lrFont, label);
             g.drawText(label, linkedTextRect(mx + 44.0f * sc, y, lw + 2.0f * sc, 13.0f * sc, lrFont), juce::Justification::left);
         };
         drawLabel("Q ", my + 6.0f * sc);
@@ -1550,7 +1550,7 @@ void SDEQEditor::drawStaticLayer(juce::Graphics& g)
         g.setColour(pal.textMain);
         auto envLabel = [&](const char* text, float db, bool belowLine)
         {
-            const float w = lrFont.getStringWidthFloat(text) + 2.0f * sc;
+            const float w = juce::GlyphArrangement::getStringWidth(lrFont, text) + 2.0f * sc;
             const float y = belowLine ? envY(db) + 1.0f * sc : envY(db) - eth * 0.5f;
             g.drawText(text, juce::Rectangle<float>(ex + 3.0f * sc, y, w, eth), juce::Justification::left);
         };
@@ -1719,7 +1719,7 @@ void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
         g.setFont(valFont);
         auto drawValue = [&](const juce::String& label, const juce::String& value, float y, const juce::Colour& valColour)
         {
-            const float lw = valFont.getStringWidthFloat(label);
+            const float lw = juce::GlyphArrangement::getStringWidth(valFont, label);
             const auto rect = linkedTextRect(mx + 44.0f * sc + lw, y, 76.0f * sc - lw, 13.0f * sc, valFont);
             g.setColour(valColour);
             g.drawFittedText(value, rect.toNearestInt(), juce::Justification::left, 1, 0.75f);
