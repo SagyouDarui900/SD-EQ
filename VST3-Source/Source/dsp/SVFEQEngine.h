@@ -429,6 +429,123 @@ public:
         }
     }
 
+    // Block-based fast path: keeps filter state and coefficients in local
+    // registers when a band is static (no smoothing, no ramping, no dynamic
+    // modulation). Falls back to processSample() otherwise for identical math.
+    void processBlock(float* lBuf, float* rBuf, const float* scLBuf, const float* scRBuf, int n) noexcept
+    {
+        if (n <= 0) return;
+        if (!active)
+        {
+            dynGainDb.store(0.0f, std::memory_order_relaxed);
+            return;
+        }
+
+        const bool dynActive = std::abs(dynRange) > 0.05f
+            && (static_cast<int>(type) <= 2 || (dynCutEnabled && (type == FilterType::HighPass || type == FilterType::LowPass)));
+        const bool isStatic = coeffValid && !rampActive && !finalTickPending
+            && !freqS.isSmoothing() && !gainS.isSmoothing() && !qS.isSmoothing()
+            && !dynActive;
+
+        if (!isStatic)
+        {
+            for (int i = 0; i < n; ++i)
+                processSample(lBuf[i], rBuf[i], scLBuf ? scLBuf[i] : 0.0f, scRBuf ? scRBuf[i] : 0.0f);
+            return;
+        }
+
+        // Static band: advance tick counter once and clear envelope.
+        samplesSinceTick = std::min(coeffInterval, samplesSinceTick + n);
+        coeffCountdown = 0;
+        env = 0.0f;
+
+        const bool isHpLp = (type == FilterType::HighPass || type == FilterType::LowPass);
+        const bool is1Pole = isHpLp && (slope == FilterSlope::dB6);
+        const bool hasOddPole = isHpLp && (slope == FilterSlope::dB18);
+        const int numStages = numStagesFor(type, slope);
+
+        // Hot case: single-stage stereo SVF (Bell / Shelf / Notch / APF / 12 dB cut).
+        if (!is1Pole && !hasOddPole && numStages == 1 && stereo == StereoMode::Stereo)
+        {
+            const CoeffSet c = curC[0];
+            float s1L = ic1L[0], s2L = ic2L[0];
+            float s1R = ic1R[0], s2R = ic2R[0];
+            for (int i = 0; i < n; ++i)
+            {
+                const float xl = std::isfinite(lBuf[i]) ? lBuf[i] : 0.0f;
+                const float xr = std::isfinite(rBuf[i]) ? rBuf[i] : 0.0f;
+
+                const float v3L = xl - s2L;
+                const float v1L = c.a1 * s1L + c.a2 * v3L;
+                const float v2L = s2L + c.a2 * s1L + c.a3 * v3L;
+                s1L = 2.0f * v1L - s1L;
+                s2L = 2.0f * v2L - s2L;
+                guardStateValue(s1L);
+                guardStateValue(s2L);
+                lBuf[i] = c.m0 * xl + c.m1 * v1L + c.m2 * v2L;
+
+                const float v3R = xr - s2R;
+                const float v1R = c.a1 * s1R + c.a2 * v3R;
+                const float v2R = s2R + c.a2 * s1R + c.a3 * v3R;
+                s1R = 2.0f * v1R - s1R;
+                s2R = 2.0f * v2R - s2R;
+                guardStateValue(s1R);
+                guardStateValue(s2R);
+                rBuf[i] = c.m0 * xr + c.m1 * v1R + c.m2 * v2R;
+            }
+            ic1L[0] = s1L; ic2L[0] = s2L;
+            ic1R[0] = s1R; ic2R[0] = s2R;
+            return;
+        }
+
+        // General static band (multi-stage, 1-pole, or M/S/L/R).
+        auto applyChannel = [&](float x, std::array<float, 4>& s1, std::array<float, 4>& s2, float& z1p) noexcept -> float
+        {
+            if (is1Pole)
+                return tick1PoleWithCoeff(x, z1p, curA1_1p, type == FilterType::HighPass);
+            for (int st = 0; st < numStages; ++st)
+                x = tick(x, s1[static_cast<size_t>(st)], s2[static_cast<size_t>(st)], curC[static_cast<size_t>(st)]);
+            if (hasOddPole)
+                x = tick1PoleWithCoeff(x, z1p, curA1_1p, type == FilterType::HighPass);
+            return x;
+        };
+
+        for (int i = 0; i < n; ++i)
+        {
+            float l = std::isfinite(lBuf[i]) ? lBuf[i] : 0.0f;
+            float r = std::isfinite(rBuf[i]) ? rBuf[i] : 0.0f;
+            switch (stereo)
+            {
+                case StereoMode::Stereo:
+                    l = applyChannel(l, ic1L, ic2L, z1_1pL);
+                    r = applyChannel(r, ic1R, ic2R, z1_1pR);
+                    break;
+                case StereoMode::Mid:
+                {
+                    float m = 0.5f * (l + r), s = 0.5f * (l - r);
+                    m = applyChannel(m, ic1L, ic2L, z1_1pL);
+                    l = m + s; r = m - s;
+                    break;
+                }
+                case StereoMode::Side:
+                {
+                    float m = 0.5f * (l + r), s = 0.5f * (l - r);
+                    s = applyChannel(s, ic1R, ic2R, z1_1pR);
+                    l = m + s; r = m - s;
+                    break;
+                }
+                case StereoMode::Left:
+                    l = applyChannel(l, ic1L, ic2L, z1_1pL);
+                    break;
+                case StereoMode::Right:
+                    r = applyChannel(r, ic1R, ic2R, z1_1pR);
+                    break;
+            }
+            lBuf[i] = l;
+            rBuf[i] = r;
+        }
+    }
+
     EvalCoeffs prepareEvalCoeffs(const BandParams& p, float scaleMul) const noexcept
     {
         EvalCoeffs ec;

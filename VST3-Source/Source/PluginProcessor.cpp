@@ -1215,7 +1215,141 @@ void SDEQProcessor::processInternal(juce::AudioBuffer<float>& buffer, bool hostB
     float pkL = 0.0f, pkR = 0.0f;
     int wp = specWritePos.load(std::memory_order_relaxed);
 
-    for (int s = 0; s < numSamples; ++s)
+    // Sub-block fast path when the wet path is continuously active (no solo,
+    // no bypass crossfade ramp): runs each band over 64 samples so static
+    // SVF bands stay in registers without per-sample dispatch overhead.
+    if (!soloOn && !bypassFader.isRamping() && bypassFader.currentMix() > 0.0f)
+    {
+        constexpr int kSubBlock = 64;
+        float dryLBuf[kSubBlock], dryRBuf[kSubBlock];
+        float wetLBuf[kSubBlock], wetRBuf[kSubBlock];
+        float preMonoBuf[kSubBlock], inSBuf[kSubBlock];
+
+        for (int s0 = 0; s0 < numSamples; s0 += kSubBlock)
+        {
+            const int n = std::min(kSubBlock, numSamples - s0);
+            for (int k = 0; k < n; ++k)
+            {
+                const int s = s0 + k;
+                const float l = std::isfinite(chL[s]) ? chL[s] : 0.0f;
+                const float r = mainCh >= 2 ? (std::isfinite(chR[s]) ? chR[s] : 0.0f) : l;
+
+                float dryL = l, dryR = r;
+                dryDelay.process(dryL, dryR);
+                dryLBuf[k] = dryL;
+                dryRBuf[k] = dryR;
+
+                const float preMono = 0.5f * (dryL + dryR);
+                const float inS = 0.5f * (dryL - dryR);
+                preMonoBuf[k] = preMono;
+                inSBuf[k] = inS;
+                preMEnv += (preMono * preMono - preMEnv) * deltaC;
+                preSEnv += (inS * inS - preSEnv) * deltaC;
+
+                float wetL = l, wetR = r;
+                if (charPos == 1)
+                {
+                    if (!charWasWet)
+                        charStage.reprime();
+                    charStage.process(wetL, wetR);
+                    charWasWet = true;
+                }
+                wetLBuf[k] = wetL;
+                wetRBuf[k] = wetR;
+            }
+
+            const float* scSubL = scPtrL ? (scPtrL + s0) : nullptr;
+            const float* scSubR = scPtrR ? (scPtrR + s0) : nullptr;
+            for (int ai = 0; ai < activeCount; ++ai)
+                bands[static_cast<size_t>(activeIdx[static_cast<size_t>(ai)])].processBlock(wetLBuf, wetRBuf, scSubL, scSubR, n);
+
+            for (int k = 0; k < n; ++k)
+            {
+                const int s = s0 + k;
+                const float mix = bypassFader.getNextMix();
+                const float dryL = dryLBuf[k], dryR = dryRBuf[k];
+                float wetL = wetLBuf[k], wetR = wetRBuf[k];
+                const float og = outGainS.getNextValue();
+                wetL *= og; wetR *= og;
+                if (charPos == 0)
+                {
+                    if (!charWasWet)
+                        charStage.reprime();
+                    charStage.process(wetL, wetR);
+                }
+                charWasWet = true;
+                if (std::abs(wetL) > 4.0f || std::abs(wetR) > 4.0f)
+                    outputClipped.store(true, std::memory_order_relaxed);
+                wetL = std::clamp(wetL, -4.0f, 4.0f);
+                wetR = std::clamp(wetR, -4.0f, 4.0f);
+
+                float outL, outR;
+                if (scListen)
+                {
+                    const auto& lbp = bpList[static_cast<size_t>(scListenBand)];
+                    const float l = std::isfinite(chL[s]) ? chL[s] : 0.0f;
+                    const float r = mainCh >= 2 ? (std::isfinite(chR[s]) ? chR[s] : 0.0f) : l;
+                    const float scL = scPtrL ? scPtrL[s] : 0.0f;
+                    const float scR = scPtrR ? scPtrR[s] : 0.0f;
+                    const float detL = lbp.extSidechain ? scL : l;
+                    const float detR = lbp.extSidechain ? scR : r;
+                    float det = 0.0f;
+                    switch (lbp.stereo)
+                    {
+                        case sd::dsp::StereoMode::Mid:  det = 0.5f * (detL + detR); break;
+                        case sd::dsp::StereoMode::Side: det = 0.5f * (detL - detR); break;
+                        case sd::dsp::StereoMode::Left: det = detL; break;
+                        case sd::dsp::StereoMode::Right: det = detR; break;
+                        case sd::dsp::StereoMode::Stereo: det = std::abs(detL) >= std::abs(detR) ? detL : detR; break;
+                    }
+                    const float listen = std::clamp(scListenFilter.process(det), -4.0f, 4.0f);
+                    outL = listen; outR = listen;
+                }
+                else if (deltaListen)
+                {
+                    outL = std::clamp(wetL - dryL, -4.0f, 4.0f);
+                    outR = std::clamp(wetR - dryR, -4.0f, 4.0f);
+                }
+                else
+                {
+                    const float effMix = mix * wetDry;
+                    outL = dryL + (wetL - dryL) * effMix;
+                    outR = dryR + (wetR - dryR) * effMix;
+                }
+
+                chL[s] = outL;
+                if (chR) chR[s] = outR;
+
+                const float postMono = 0.5f * (outL + outR);
+                const float postSide = 0.5f * (outL - outR);
+                const size_t w = static_cast<size_t>(wp);
+                specPreRing[w].store(preMonoBuf[k], std::memory_order_relaxed);
+                specPostRing[w].store(postMono, std::memory_order_relaxed);
+                specPreSideRing[w].store(inSBuf[k], std::memory_order_relaxed);
+                specPostSideRing[w].store(postSide, std::memory_order_relaxed);
+                specPreLRing[w].store(dryL, std::memory_order_relaxed);
+                specPostLRing[w].store(outL, std::memory_order_relaxed);
+                specPreRRing[w].store(dryR, std::memory_order_relaxed);
+                specPostRRing[w].store(outR, std::memory_order_relaxed);
+                wp = (wp + 1) & (kSpecSizeMax - 1);
+
+                postMEnv += (postMono * postMono - postMEnv) * deltaC;
+                postSEnv += (postSide * postSide - postSEnv) * deltaC;
+                const float al = std::abs(outL), ar = std::abs(outR);
+                pkL = std::max(pkL, al);
+                pkR = std::max(pkR, ar);
+                envAcc = std::max(envAcc, std::max(al, ar));
+                if (++envCnt >= envWin)
+                {
+                    int ep = envWritePos.load(std::memory_order_relaxed);
+                    envRing[static_cast<size_t>(ep)].store(envAcc, std::memory_order_relaxed);
+                    envWritePos.store((ep + 1) % kEnvLen, std::memory_order_relaxed);
+                    envAcc = 0.0f; envCnt = 0;
+                }
+            }
+        }
+    }
+    else for (int s = 0; s < numSamples; ++s)
     {
         float l = std::isfinite(chL[s]) ? chL[s] : 0.0f;
         float r = mainCh >= 2 ? (std::isfinite(chR[s]) ? chR[s] : 0.0f) : l;
