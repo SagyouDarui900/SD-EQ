@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 #include "dsp/Presets.h"
+#include <algorithm>
+#include <vector>
 
 namespace
 {
@@ -7,9 +9,14 @@ namespace
 // coordinates on an 860x515 canvas, scaled by sc and shifted by ox/oy.
 // Left sidebar is removed: top bar spans full width, EQ graph is 694x226,
 // right ENV/METER column is 124x226, and the three lower columns are 272 px each.
+// The window is freely resizable (no fixed aspect ratio): extra width
+// stretches the graph to the right, extra height stretches the graph
+// down and pushes the lower columns down. The three columns keep their
+// 860-canvas geometry, so knobs and buttons never distort.
 struct Layout
 {
     float sc = 1.0f, ox = 0.0f, oy = 0.0f;
+    float extraW = 0.0f, extraH = 0.0f;
     float c1x = 14.0f, c2x = 294.0f, c3x = 574.0f, colW = 272.0f;
     float headerY = 6.0f, headerH = 20.0f;
     float graphX = 14.0f, graphY = 36.0f, graphW = 694.0f, graphH = 226.0f;
@@ -24,8 +31,10 @@ Layout computeLayout(int width, int height)
 {
     Layout l;
     l.sc = std::min(width / 860.0f, height / 515.0f);
-    l.ox = (width - 860.0f * l.sc) * 0.5f;
-    l.oy = (height - 515.0f * l.sc) * 0.5f;
+    l.ox = 0.0f;
+    l.oy = 0.0f;
+    l.extraW = static_cast<float>(width) - 860.0f * l.sc;
+    l.extraH = static_cast<float>(height) - 515.0f * l.sc;
     l.c1x = l.ox + 14.0f * l.sc;
     l.colW = 272.0f * l.sc;
     l.c2x = l.c1x + l.colW + 8.0f * l.sc;
@@ -34,17 +43,17 @@ Layout computeLayout(int width, int height)
     l.headerH = std::max(20.0f * l.sc, 16.0f);
     l.graphX = l.c1x;
     l.graphY = l.oy + 36.0f * l.sc;
-    l.graphW = 694.0f * l.sc;
-    l.graphH = 226.0f * l.sc;
-    l.meterX = l.ox + 722.0f * l.sc;
+    l.graphW = 694.0f * l.sc + l.extraW;
+    l.graphH = 226.0f * l.sc + l.extraH;
+    l.meterX = l.ox + 722.0f * l.sc + l.extraW;
     l.meterW = 124.0f * l.sc;
-    l.dividerY = l.oy + 268.0f * l.sc;
-    l.colHeaderY = l.oy + 276.0f * l.sc;
+    l.dividerY = l.oy + 268.0f * l.sc + l.extraH;
+    l.colHeaderY = l.oy + 276.0f * l.sc + l.extraH;
     l.colHeaderH *= l.sc;
-    l.controlsTop = l.oy + 300.0f * l.sc;
-    l.knobTopY = l.oy + 338.0f * l.sc;
-    l.knobBotY = l.oy + 412.0f * l.sc;
-    l.bottomBtnY = l.oy + 480.0f * l.sc;
+    l.controlsTop = l.oy + 300.0f * l.sc + l.extraH;
+    l.knobTopY = l.oy + 338.0f * l.sc + l.extraH;
+    l.knobBotY = l.oy + 412.0f * l.sc + l.extraH;
+    l.bottomBtnY = l.oy + 480.0f * l.sc + l.extraH;
     l.kr2 *= l.sc;
     l.kr3 *= l.sc;
     return l;
@@ -204,13 +213,54 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
 {
     setLookAndFeel(&lnf);
     setResizable(true, true);
-    getConstrainer()->setFixedAspectRatio(860.0 / 515.0);
     setResizeLimits(640, 383, 1720, 1030);
     setSize(860, 515);
+    setWantsKeyboardFocus(true);
 
     addAndMakeVisible(eqGraph);
     eqGraph.onBandSelected = [this](int b) { selectBand(b); };
+    eqGraph.onBandMultiSelected = [this](int b) { selectBandKeepMultiFromGraph(b); };
     eqGraph.onParameterEdited = [this]() { updateControlStates(); repaint(); };
+    eqGraph.onHoverBandChanged = [this](int b)
+    {
+        if (lastHoverBand == b) return;
+        if (lastHoverBand >= 0 && lastHoverBand < SDEQProcessor::kNumBands
+            && grBars[static_cast<size_t>(lastHoverBand)] != nullptr)
+            grBars[static_cast<size_t>(lastHoverBand)]->setHighlighted(false);
+        lastHoverBand = b;
+        if (b >= 0 && b < SDEQProcessor::kNumBands && grBars[static_cast<size_t>(b)] != nullptr)
+            grBars[static_cast<size_t>(b)]->setHighlighted(true);
+    };
+    eqGraph.onSortToggleRequested = [this]()
+    {
+        sortBandButtons = eqGraph.getSortByFrequency();
+        updateBandButtonOrder();
+        resized();
+        repaint();
+    };
+
+    // Undo / Redo / user presets (top bar gap between the version
+    // badge and the factory preset box).
+    initCapBtn(undoBtn, *this, true, false);
+    undoBtn.setTooltip("Undo (Ctrl+Z)");
+    undoBtn.onClick = [this]()
+    {
+        processor.getUndoManager().undo();
+        updateControlStates();
+        repaint();
+    };
+    initCapBtn(redoBtn, *this, true, false);
+    redoBtn.setTooltip("Redo (Ctrl+Y)");
+    redoBtn.onClick = [this]()
+    {
+        processor.getUndoManager().redo();
+        updateControlStates();
+        repaint();
+    };
+    initCapBtn(userBtn, *this, true, false);
+    userBtn.setTooltip("User presets: save / load / delete / default");
+    userBtn.onClick = [this]() { showUserPresetMenu(&userBtn); };
+    userBtn.addMouseListener(this, false);
 
     // Top Preset & Analyzer Controls
     for (int i = 0; i < processor.getNumPrograms(); ++i)
@@ -229,6 +279,8 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     abBtn.addMouseListener(this, false);
 
     initCapBtn(charBtn, *this, true, false);
+    charBtn.setTooltip("Character mode (click) / Character settings (right-click)");
+    charBtn.addMouseListener(this, false);
     charBtn.onClick = [this]()
     {
         if (auto* param = processor.apvts.getParameter("char_mode"))
@@ -262,6 +314,8 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     // Display range: cycles +/-18 -> +/-12 -> +/-30 dB. Display only;
     // the audio path and the +/-18 dB band gain range are unaffected.
     initCapBtn(rangeBtn, *this, true, false);
+    rangeBtn.setTooltip("Display range (click) / Analyser settings (right-click)");
+    rangeBtn.addMouseListener(this, false);
     rangeBtn.onClick = [this]()
     {
         const float cur = eqGraph.getDisplayRange();
@@ -280,8 +334,22 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     {
         bandBtns[static_cast<size_t>(i)].setButtonText("B" + juce::String(i + 1));
         initCapBtn(bandBtns[static_cast<size_t>(i)], *this, false, false);
-        bandBtns[static_cast<size_t>(i)].onClick = [this, i]() { selectBand(i); };
+        bandBtns[static_cast<size_t>(i)].onClick = [this, i]()
+        {
+            if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
+                selectBandKeepMulti(i);
+            else
+                selectBand(i);
+        };
         bandBtns[static_cast<size_t>(i)].addMouseListener(this, false);
+    }
+    // Mini GR overlays on the band buttons (painted above the buttons).
+    for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
+    {
+        grBars[static_cast<size_t>(i)] = std::make_unique<sd::ui::GrBarOverlay>(processor, i, lnf);
+        addAndMakeVisible(*grBars[static_cast<size_t>(i)]);
+        bandOrder[static_cast<size_t>(i)] = i;
+        bandSlot[static_cast<size_t>(i)] = i;
     }
 
     initCapBtn(plusBtn, *this, false, false);
@@ -373,6 +441,8 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     modeBtn.addMouseListener(this, false);
 
     initCapBtn(soloBtn, *this, false, true);
+    soloBtn.setTooltip("Band solo (click) / Listen options (right-click)");
+    soloBtn.addMouseListener(this, false);
     initCapBtn(zeroBtn, *this, true, false);
     // D6 (priority 24): ZERO is a one-shot action, drawn with the
     // momentary shape (white face, mainAccent frame, corner triangle).
@@ -400,6 +470,8 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     initCapBtn(scBtn, *this, false, true);
     scBtn.addMouseListener(this, false);
     initCapBtn(autoBtn, *this, true, true);
+    autoBtn.setTooltip("Auto gain (click) / Dynamic GR option (right-click)");
+    autoBtn.addMouseListener(this, false);
     initCapBtn(bypassBtn, *this, false, true);
     initCapBtn(resetBtn, *this, true, false);
     // D6 (priority 24): RESET is a one-shot action (momentary shape).
@@ -436,6 +508,9 @@ SDEQEditor::SDEQEditor(SDEQProcessor& p)
     addChildComponent(numericEditor);
 
     rebindBandAttachments();
+    // A saved default preset applies once per instance, unless the
+    // host already restored a state.
+    processor.applyDefaultPreset();
     updateControlStates();
     startTimerHz(60);
 }
@@ -465,6 +540,154 @@ void SDEQEditor::selectBand(int b)
     syncSelectedBand();
     updateControlStates();
     repaint();
+}
+
+// Shift+click on a band button: keep the multi-selection and make
+// this band the primary one.
+void SDEQEditor::selectBandKeepMulti(int b)
+{
+    selectedBand = std::clamp(b, 0, processor.getNumBands() - 1);
+    eqGraph.toggleBandMultiSelect(selectedBand);
+    eqGraph.setPrimaryBandOnly(selectedBand);
+    processor.setSelectedBandForSolo(selectedBand);
+    rebindBandAttachments();
+    updateControlStates();
+    repaint();
+}
+
+// Graph Shift+click / right-click inside the multi-selection: the
+// graph already toggled the multi-selection, so only sync the editor
+// (solo index, knob attachments, buttons) without clearing it.
+// Unlike selectBandKeepMulti() this must not toggle again.
+void SDEQEditor::selectBandKeepMultiFromGraph(int b)
+{
+    selectedBand = std::clamp(b, 0, processor.getNumBands() - 1);
+    eqGraph.setPrimaryBandOnly(selectedBand);
+    processor.setSelectedBandForSolo(selectedBand);
+    rebindBandAttachments();
+    updateControlStates();
+    repaint();
+}
+
+void SDEQEditor::updateBandButtonOrder()
+{
+    if (!sortBandButtons || eqGraph.isDragging())
+    {
+        for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
+        {
+            bandOrder[static_cast<size_t>(i)] = i;
+            bandSlot[static_cast<size_t>(i)] = i;
+        }
+        return;
+    }
+    std::vector<int> idx;
+    for (int i = 0; i < processor.getNumBands(); ++i) idx.push_back(i);
+    std::sort(idx.begin(), idx.end(), [this](int a, int b)
+    {
+        return processor.getBandParamsSnapshot(a).freqHz < processor.getBandParamsSnapshot(b).freqHz;
+    });
+    for (int slot = 0; slot < SDEQProcessor::kNumBands; ++slot)
+    {
+        const int band = slot < static_cast<int>(idx.size()) ? idx[static_cast<size_t>(slot)] : slot;
+        bandOrder[static_cast<size_t>(slot)] = band;
+        bandSlot[static_cast<size_t>(band)] = slot;
+    }
+}
+
+void SDEQEditor::setParamValue(const juce::String& id, float rawVal)
+{
+    if (auto* param = processor.apvts.getParameter(id))
+    {
+        param->beginChangeGesture();
+        param->setValueNotifyingHost(param->convertTo0to1(rawVal));
+        param->endChangeGesture();
+    }
+    updateControlStates();
+    repaint();
+}
+
+void SDEQEditor::setBandParamValue(int band, const juce::String& suffix, float rawVal)
+{
+    setParamValue("b" + juce::String(band + 1) + suffix, rawVal);
+}
+
+// Arrow-key nudge of the selected band: Left/Right = frequency by
+// one semitone (Shift: 0.1 semitone), Up/Down = gain by 0.5 dB
+// (Shift: 0.1 dB). Each press is one undo step.
+void SDEQEditor::nudgeSelectedBand(float semitones, float gainDb)
+{
+    const auto bp = processor.getBandParamsSnapshot(selectedBand);
+    if (semitones != 0.0f)
+    {
+        const float ratio = std::pow(2.0f, semitones / 12.0f);
+        setBandParamValue(selectedBand, "_freq", std::clamp(bp.freqHz * ratio, 20.0f, 20000.0f));
+    }
+    if (gainDb != 0.0f)
+    {
+        const int ty = static_cast<int>(bp.type);
+        if (ty <= 2)
+            setBandParamValue(selectedBand, "_gain", std::clamp(bp.gainDb + gainDb, -18.0f, 18.0f));
+    }
+}
+
+bool SDEQEditor::keyPressed(const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+    const bool cmd = mods.isCtrlDown() || mods.isCommandDown();
+    if (cmd && (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z'))
+    {
+        if (mods.isShiftDown()) processor.getUndoManager().redo();
+        else                    processor.getUndoManager().undo();
+        updateControlStates();
+        repaint();
+        return true;
+    }
+    if (cmd && (key.getKeyCode() == 'y' || key.getKeyCode() == 'Y'))
+    {
+        processor.getUndoManager().redo();
+        updateControlStates();
+        repaint();
+        return true;
+    }
+    if (key.getKeyCode() == juce::KeyPress::deleteKey
+        || key.getKeyCode() == juce::KeyPress::backspaceKey)
+    {
+        eqGraph.deleteSelectedBands();
+        syncSelectedBand();
+        updateControlStates();
+        repaint();
+        return true;
+    }
+    const bool fine = mods.isShiftDown();
+    if (key.getKeyCode() == juce::KeyPress::leftKey)  { nudgeSelectedBand(fine ? -0.1f : -1.0f, 0.0f); return true; }
+    if (key.getKeyCode() == juce::KeyPress::rightKey) { nudgeSelectedBand(fine ? 0.1f : 1.0f, 0.0f); return true; }
+    if (key.getKeyCode() == juce::KeyPress::upKey)    { nudgeSelectedBand(0.0f, fine ? 0.1f : 0.5f); return true; }
+    if (key.getKeyCode() == juce::KeyPress::downKey)  { nudgeSelectedBand(0.0f, fine ? -0.1f : -0.5f); return true; }
+    return false;
+}
+
+void SDEQEditor::mouseEnter(const juce::MouseEvent& e)
+{
+    for (int i = 0; i < processor.getNumBands(); ++i)
+    {
+        if (e.eventComponent == &bandBtns[static_cast<size_t>(i)])
+        {
+            eqGraph.setHoverBand(i);
+            return;
+        }
+    }
+}
+
+void SDEQEditor::mouseExit(const juce::MouseEvent& e)
+{
+    for (int i = 0; i < processor.getNumBands(); ++i)
+    {
+        if (e.eventComponent == &bandBtns[static_cast<size_t>(i)])
+        {
+            eqGraph.setHoverBand(-1);
+            return;
+        }
+    }
 }
 
 void SDEQEditor::rebindBandAttachments()
@@ -522,8 +745,35 @@ void SDEQEditor::showNumericEntry(sd::ui::RetroSlider& knob)
     numericEditor.selectAll();
 }
 
+void SDEQEditor::showNameEntry(const juce::String& initialText, std::function<void(const juce::String&)> onCommit)
+{
+    textEntryCommit = std::move(onCommit);
+    textEntryActive = true;
+    numericTarget = nullptr;
+    numericEditor.setText(initialText, juce::dontSendNotification);
+    const int w = 220, h = 24;
+    numericEditor.setFont(handMono(lnf, 13.0f, lnf.getUiScale()));
+    numericEditor.setBounds((getWidth() - w) / 2, (getHeight() - h) / 2, w, h);
+    numericEditor.setVisible(true);
+    numericEditor.toFront(false);
+    numericEditor.grabKeyboardFocus();
+    numericEditor.selectAll();
+}
+
 void SDEQEditor::hideNumericEntry(bool commit)
 {
+    if (textEntryActive)
+    {
+        textEntryActive = false;
+        auto cb = textEntryCommit;
+        textEntryCommit = nullptr;
+        const auto text = numericEditor.getText();
+        numericEditor.setVisible(false);
+        if (commit && cb != nullptr) cb(text);
+        updateControlStates();
+        repaint();
+        return;
+    }
     if (numericTarget == nullptr)
     {
         numericEditor.setVisible(false);
@@ -552,8 +802,15 @@ void SDEQEditor::updateControlStates()
     if (selectedBand >= numBands)
         // Count shrank (preset load, A/B toggle, automation): move selection into range
         syncSelectedBand();
+    // Same trigger: drop multi-selected bands that no longer exist.
+    // syncSelectedBand() clears the whole multi-selection only when
+    // the primary band itself is out of range; the other entries
+    // need pruning here.
+    eqGraph.pruneMultiSelection();
     const auto bp = processor.getBandParamsSnapshot(selectedBand);
-    if (numBands != layoutNumBands)
+    const auto prevOrder = bandOrder;
+    updateBandButtonOrder();
+    if (numBands != layoutNumBands || bandOrder != prevOrder)
     {
         layoutNumBands = numBands;
         resized();
@@ -562,6 +819,34 @@ void SDEQEditor::updateControlStates()
     {
         bandBtns[static_cast<size_t>(i)].setToggleState(i == selectedBand, juce::dontSendNotification);
         bandBtns[static_cast<size_t>(i)].setVisible(i < numBands);
+    }
+    // Band button badges: M/S/L/R routing letter, "*" when the band
+    // has dynamic action (dyn range or dyn cut), and "x" when the
+    // band is inactive (muted) so the state reads on the button, not
+    // only on the graph node colour.
+    for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
+    {
+        juce::String t = "B" + juce::String(i + 1);
+        bool active = true;
+        if (i < numBands)
+        {
+            const auto bpi = processor.getBandParamsSnapshot(i);
+            active = bpi.active;
+            const int st = std::clamp(static_cast<int>(bpi.stereo), 0, 4);
+            if (st != 0) t += (st == 1 ? "M" : st == 2 ? "S" : st == 3 ? "L" : "R");
+            const auto* dynCutRaw = processor.apvts.getRawParameterValue("b" + juce::String(i + 1) + "_dyn_cut");
+            const bool dyn = std::abs(bpi.dynRangeDb) > 0.05f
+                || (dynCutRaw != nullptr && dynCutRaw->load(std::memory_order_relaxed) > 0.0f);
+            if (dyn) t += "*";
+            if (!bpi.active) t += "x";
+        }
+        if (bandBtnTexts[static_cast<size_t>(i)] != t)
+        {
+            bandBtnTexts[static_cast<size_t>(i)] = t;
+            bandBtns[static_cast<size_t>(i)].setButtonText(t);
+            bandBtns[static_cast<size_t>(i)].setTooltip("Band " + juce::String(i + 1)
+                + (active ? " (active)" : " (inactive)"));
+        }
     }
     plusBtn.setEnabled(numBands < SDEQProcessor::kNumBands);
     minusBtn.setEnabled(numBands > 1);
@@ -600,12 +885,53 @@ void SDEQEditor::updateControlStates()
 
     // E2: keep the preset combo in sync when the host changes the
     // program (a repaint alone never updated the combo selection).
-    if (presetBox.getSelectedId() != processor.getCurrentProgram() + 1)
-        presetBox.setSelectedId(processor.getCurrentProgram() + 1, juce::dontSendNotification);
+    // A loaded user preset is not a factory program: show no selection.
+    if (processor.getLoadedUserPresetName().isEmpty())
+    {
+        if (presetBox.getSelectedId() != processor.getCurrentProgram() + 1)
+            presetBox.setSelectedId(processor.getCurrentProgram() + 1, juce::dontSendNotification);
+    }
+    else if (presetBox.getSelectedId() != 0)
+    {
+        presetBox.setSelectedId(0, juce::dontSendNotification);
+    }
 
     const bool isB = processor.isSlotBActive();
     setTextIfChanged(abBtn, isB ? "B" : "A");
     abBtn.setToggleState(isB, juce::dontSendNotification);
+    // A/B difference count, refreshed every 30 timer ticks (the
+    // comparison walks both state trees).
+    if (++abDiffCounter >= 30)
+    {
+        abDiffCounter = 0;
+        const int diffs = processor.countABDifferences();
+        if (diffs != lastAbDiff)
+        {
+            lastAbDiff = diffs;
+            abBtn.setTooltip(diffs < 0 ? "A/B compare: the other slot is empty"
+                : diffs == 0 ? "A/B compare: slots are identical"
+                : "A/B compare: " + juce::String(diffs)
+                    + " parameters differ from the other slot (the toggle itself is not undoable)");
+        }
+    }
+
+    undoBtn.setEnabled(processor.getUndoManager().canUndo());
+    redoBtn.setEnabled(processor.getUndoManager().canRedo());
+    const juce::String loadedUser = processor.getLoadedUserPresetName();
+    const juce::String userTxt = loadedUser.isEmpty() ? "USER"
+        : (loadedUser.length() > 9 ? loadedUser.substring(0, 7) + ".." : loadedUser);
+    if (userBtn.getButtonText() != userTxt)
+        userBtn.setButtonText(userTxt);
+
+    // Gain knob tooltip: raw gain, scale and effective gain.
+    const float scaleMulTip = processor.getScaleMul();
+    const juce::String gainTip = "Gain " + signedDb(bp.gainDb) + " x "
+        + juce::String(scaleMulTip * 100.0f, 0) + "% = effective " + signedDb(bp.gainDb * scaleMulTip);
+    if (gainTip != lastGainTooltip)
+    {
+        lastGainTooltip = gainTip;
+        gainKnob.setTooltip(gainTip);
+    }
 
     const int cm = finiteInt(processor.apvts.getRawParameterValue("char_mode")->load(), 0, 0, 2);
     static const char* cmNames[3] = { "CLN", "SBT", "WRM" };
@@ -622,6 +948,13 @@ void SDEQEditor::updateControlStates()
     }
     const bool bypOn = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
     setTextIfChanged(bypassBtn, bypOn ? "BYPASSED" : "BYPASS");
+
+    // SOLO button: the ButtonAttachment follows parameter changes,
+    // but Auto-Listen flips band_solo through the raw atomic (no
+    // undo, no notification), so sync the button from the raw value
+    // here. The 60 Hz timer keeps it in step during a drag.
+    if (const auto* soloRaw = processor.apvts.getRawParameterValue("band_solo"))
+        soloBtn.setToggleState(soloRaw->load(std::memory_order_relaxed) > 0.5f, juce::dontSendNotification);
 }
 
 void SDEQEditor::showModeMenu(juce::Component* target)
@@ -650,6 +983,12 @@ void SDEQEditor::showModeMenu(juce::Component* target)
 void SDEQEditor::showScMenu(juce::Component* target)
 {
     const auto bp = processor.getBandParamsSnapshot(selectedBand);
+    auto rawSc = [this](const char* suffix)
+    {
+        if (auto* raw = processor.apvts.getRawParameterValue("b" + juce::String(selectedBand + 1) + suffix))
+            return raw->load(std::memory_order_relaxed);
+        return 0.0f;
+    };
     juce::PopupMenu m;
     m.addItem(1, "Internal Input", true, !bp.extSidechain);
     m.addItem(2, "External Sidechain (ch 3/4)", true, bp.extSidechain);
@@ -658,6 +997,22 @@ void SDEQEditor::showScMenu(juce::Component* target)
                                       "SC Filter: Mid (250Hz-4k)", "SC Filter: High (>4kHz)", "SC Filter: De-Ess (>6kHz)" };
     for (int i = 0; i < 6; ++i)
         m.addItem(10 + i, scNames[i], true, static_cast<int>(bp.scFilter) == i);
+    m.addSeparator();
+    // Custom SC pre-filter cutoffs (0 = the preset frequency).
+    {
+        juce::PopupMenu hp;
+        const float curHp = rawSc("_sc_hp");
+        static const float hpVals[8] = { 0.0f, 120.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f };
+        for (int i = 0; i < 8; ++i)
+            hp.addItem(20 + i, i == 0 ? "Preset" : juce::String(hpVals[i], 0) + " Hz", true, std::abs(curHp - hpVals[i]) < 0.5f);
+        m.addSubMenu("SC HP Cutoff", hp);
+        juce::PopupMenu lp;
+        const float curLp = rawSc("_sc_lp");
+        static const float lpVals[8] = { 0.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f, 12000.0f, 16000.0f };
+        for (int i = 0; i < 8; ++i)
+            lp.addItem(30 + i, i == 0 ? "Preset" : juce::String(lpVals[i], 0) + " Hz", true, std::abs(curLp - lpVals[i]) < 0.5f);
+        m.addSubMenu("SC LP Cutoff", lp);
+    }
     m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this](int res)
     {
         if (res == 1 || res == 2)
@@ -678,6 +1033,18 @@ void SDEQEditor::showScMenu(juce::Component* target)
                 param->endChangeGesture();
             }
         }
+        else if (res >= 20 && res <= 27)
+        {
+            static const float v[8] = { 0.0f, 120.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f };
+            setBandParamValue(selectedBand, "_sc_hp", v[res - 20]);
+            return;
+        }
+        else if (res >= 30 && res <= 37)
+        {
+            static const float v[8] = { 0.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f, 12000.0f, 16000.0f };
+            setBandParamValue(selectedBand, "_sc_lp", v[res - 30]);
+            return;
+        }
         updateControlStates();
         repaint();
     });
@@ -686,6 +1053,10 @@ void SDEQEditor::showScMenu(juce::Component* target)
 void SDEQEditor::showAbMenu(juce::Component* target)
 {
     juce::PopupMenu m;
+    const int diffs = processor.countABDifferences();
+    m.addItem(2, diffs < 0 ? "Other slot is empty"
+              : diffs == 0 ? "Slots are identical"
+              : juce::String(diffs) + " parameters differ between slots", false, false);
     m.addItem(1, processor.isSlotBActive() ? "Copy B -> A" : "Copy A -> B");
     m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this](int res)
     {
@@ -693,12 +1064,308 @@ void SDEQEditor::showAbMenu(juce::Component* target)
     });
 }
 
+// --- User presets ---
+void SDEQEditor::showUserPresetMenu(juce::Component* target)
+{
+    juce::PopupMenu m;
+    m.addItem(1, "Save Current as New Preset...");
+    const auto names = processor.getUserPresetNames();
+    if (!names.isEmpty())
+    {
+        m.addSeparator();
+        juce::PopupMenu load;
+        for (int i = 0; i < names.size(); ++i)
+            load.addItem(100 + i, names[i], true, processor.getLoadedUserPresetName() == names[i]);
+        m.addSubMenu("Load User Preset", load);
+        juce::PopupMenu del;
+        for (int i = 0; i < names.size(); ++i)
+            del.addItem(200 + i, names[i]);
+        m.addSubMenu("Delete User Preset", del);
+        juce::PopupMenu def;
+        const auto curDef = processor.getDefaultPresetSpec();
+        for (int i = 0; i < processor.getNumPrograms(); ++i)
+            def.addItem(300 + i, "Factory: " + processor.getProgramName(i), true,
+                        curDef == "factory:" + juce::String(i));
+        for (int i = 0; i < names.size(); ++i)
+            def.addItem(400 + i, "User: " + names[i], true, curDef == "user:" + names[i]);
+        m.addSubMenu("Set as Default Preset", def);
+        m.addItem(500, "Clear Default Preset", true, !curDef.isEmpty());
+    }
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this](int res)
+    {
+        if (res == 1)
+        {
+            showNameEntry(processor.getLoadedUserPresetName(), [this](const juce::String& name)
+            {
+                if (name.trim().isEmpty()) return;
+                if (processor.saveUserPreset(name))
+                {
+                    // Mark the saved name without reloading the state
+                    // (a load would clear the undo history for no change).
+                    processor.setLoadedUserPresetName(name.trim());
+                    updateControlStates();
+                    repaint();
+                }
+            });
+        }
+        else if (res >= 100 && res < 200)
+        {
+            const auto names = processor.getUserPresetNames();
+            const int idx = res - 100;
+            if (idx < names.size() && processor.loadUserPreset(names[idx]))
+            {
+                selectBand(std::min(selectedBand, processor.getNumBands() - 1));
+                updateControlStates();
+                repaint();
+            }
+        }
+        else if (res >= 200 && res < 300)
+        {
+            const auto names = processor.getUserPresetNames();
+            const int idx = res - 200;
+            if (idx < names.size())
+            {
+                processor.deleteUserPreset(names[idx]);
+                updateControlStates();
+                repaint();
+            }
+        }
+        else if (res >= 300 && res < 400)
+        {
+            processor.saveDefaultPreset("factory:" + juce::String(res - 300));
+        }
+        else if (res >= 400 && res < 500)
+        {
+            const auto names = processor.getUserPresetNames();
+            const int idx = res - 400;
+            if (idx < names.size())
+                processor.saveDefaultPreset("user:" + names[idx]);
+        }
+        else if (res == 500)
+        {
+            processor.saveDefaultPreset("");
+        }
+    });
+}
+
+// --- Analyser settings (FFT size, spectrum mode, decay, peak hold, floor) ---
+void SDEQEditor::showAnalyserMenu(juce::Component* target)
+{
+    juce::PopupMenu m;
+    {
+        juce::PopupMenu fft;
+        const int curFft = processor.getFftSize();
+        static const int fftVals[3] = { 2048, 4096, 8192 };
+        for (int i = 0; i < 3; ++i)
+            fft.addItem(1 + i, juce::String(fftVals[i]), true, curFft == fftVals[i]);
+        m.addSubMenu("FFT Size", fft);
+    }
+    {
+        juce::PopupMenu spec;
+        static const char* specNames[5] = { "Mid", "Side", "L", "R", "Stereo (Mid+Side)" };
+        const int curSpec = specStereoOverlay ? 4 : processor.getSpecMode();
+        for (int i = 0; i < 5; ++i)
+            spec.addItem(11 + i, specNames[i], true, curSpec == i);
+        m.addSubMenu("Spectrum Mode", spec);
+    }
+    {
+        juce::PopupMenu decay;
+        static const char* decayNames[3] = { "Fast", "Med", "Slow" };
+        for (int i = 0; i < 3; ++i)
+            decay.addItem(21 + i, decayNames[i], true, specDecayMode == i);
+        m.addSubMenu("Decay", decay);
+    }
+    m.addItem(31, "Peak Hold", true, specPeakHold);
+    {
+        juce::PopupMenu floor;
+        static const float floorVals[4] = { -60.0f, -72.0f, -84.0f, -96.0f };
+        for (int i = 0; i < 4; ++i)
+            floor.addItem(41 + i, juce::String(floorVals[i], 0) + " dB", true, specFloorDb == floorVals[i]);
+        m.addSubMenu("Display Floor", floor);
+    }
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this](int res)
+    {
+        if (res >= 1 && res <= 3)
+        {
+            static const float v[3] = { 0.0f, 1.0f, 2.0f };
+            setParamValue("fft_size", v[res - 1]);
+        }
+        else if (res >= 11 && res <= 15)
+        {
+            const int mode = res - 11;
+            if (mode == 4)
+            {
+                specStereoOverlay = true;
+                eqGraph.setSpecStereoOverlay(true);
+                eqGraph.repaint();
+            }
+            else
+            {
+                specStereoOverlay = false;
+                eqGraph.setSpecStereoOverlay(false);
+                setParamValue("spec_mode", static_cast<float>(mode));
+            }
+        }
+        else if (res >= 21 && res <= 23)
+        {
+            specDecayMode = res - 21;
+            eqGraph.setSpecDecay(specDecayMode);
+            eqGraph.repaint();
+        }
+        else if (res == 31)
+        {
+            specPeakHold = !specPeakHold;
+            eqGraph.setSpecPeakHold(specPeakHold);
+            eqGraph.repaint();
+        }
+        else if (res >= 41 && res <= 44)
+        {
+            static const float v[4] = { -60.0f, -72.0f, -84.0f, -96.0f };
+            specFloorDb = v[res - 41];
+            eqGraph.setSpecFloor(specFloorDb);
+            eqGraph.repaint();
+        }
+    });
+}
+
+// --- Character / Wet-Dry / slope settings ---
+void SDEQEditor::showCharacterMenu(juce::Component* target)
+{
+    juce::PopupMenu m;
+    {
+        juce::PopupMenu drive;
+        const float curDrive = processor.getCharDrive();
+        static const float driveVals[5] = { 0.0f, 0.5f, 1.0f, 1.5f, 2.0f };
+        for (int i = 0; i < 5; ++i)
+            drive.addItem(1 + i, juce::String(driveVals[i], 1) + "x", true, std::abs(curDrive - driveVals[i]) < 0.01f);
+        m.addSubMenu("Character Drive", drive);
+    }
+    {
+        juce::PopupMenu mix;
+        const float curMix = processor.getCharMix() * 100.0f;
+        static const float mixVals[5] = { 0.0f, 25.0f, 50.0f, 75.0f, 100.0f };
+        for (int i = 0; i < 5; ++i)
+            mix.addItem(11 + i, juce::String(mixVals[i], 0) + " %", true, std::abs(curMix - mixVals[i]) < 0.5f);
+        m.addSubMenu("Character Mix", mix);
+    }
+    {
+        juce::PopupMenu pos;
+        pos.addItem(21, "Post-EQ", true, processor.getCharPosition() == 0);
+        pos.addItem(22, "Pre-EQ", true, processor.getCharPosition() == 1);
+        m.addSubMenu("Character Position", pos);
+    }
+    {
+        juce::PopupMenu wet;
+        const float curWet = processor.getWetDryMix() * 100.0f;
+        static const float mixVals[5] = { 0.0f, 25.0f, 50.0f, 75.0f, 100.0f };
+        for (int i = 0; i < 5; ++i)
+            wet.addItem(31 + i, juce::String(mixVals[i], 0) + " %", true, std::abs(curWet - mixVals[i]) < 0.5f);
+        m.addSubMenu("Wet/Dry Mix", wet);
+    }
+    m.addItem(41, "Butterworth Slope (HP/LP)", true, processor.getButterworthSlope());
+    m.addItem(42, "HP/LP Decramp", true, processor.getDecrampHpLp());
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this](int res)
+    {
+        auto toggleBool = [this](const char* id)
+        {
+            const auto* raw = processor.apvts.getRawParameterValue(id);
+            setParamValue(id, (raw != nullptr && raw->load(std::memory_order_relaxed) > 0.5f) ? 0.0f : 1.0f);
+        };
+        if (res >= 1 && res <= 5)
+        {
+            static const float v[5] = { 0.0f, 0.5f, 1.0f, 1.5f, 2.0f };
+            setParamValue("char_drive", v[res - 1]);
+        }
+        else if (res >= 11 && res <= 15)
+        {
+            static const float v[5] = { 0.0f, 25.0f, 50.0f, 75.0f, 100.0f };
+            setParamValue("char_mix", v[res - 11]);
+        }
+        else if (res == 21) setParamValue("char_pos", 0.0f);
+        else if (res == 22) setParamValue("char_pos", 1.0f);
+        else if (res >= 31 && res <= 35)
+        {
+            static const float v[5] = { 0.0f, 25.0f, 50.0f, 75.0f, 100.0f };
+            setParamValue("wet_dry", v[res - 31]);
+        }
+        else if (res == 41) toggleBool("bw_slope");
+        else if (res == 42) toggleBool("decramp_hplp");
+    });
+}
+
+// --- Listen modes: band solo, delta listen, SC listen, auto-listen ---
+void SDEQEditor::showListenMenu(juce::Component* target)
+{
+    juce::PopupMenu m;
+    const bool soloOn = processor.apvts.getRawParameterValue("band_solo")->load() > 0.5f;
+    m.addItem(1, "Band Solo (B" + juce::String(selectedBand + 1) + ")", true, soloOn);
+    m.addItem(2, "Delta Listen (EQ difference)", true, processor.isDeltaListen());
+    m.addItem(3, "SC Listen", true, processor.isScListen());
+    {
+        juce::PopupMenu band;
+        for (int i = 0; i < processor.getNumBands(); ++i)
+            band.addItem(11 + i, "Band " + juce::String(i + 1), true, processor.getScListenBand() == i);
+        m.addSubMenu("SC Listen Band", band);
+    }
+    m.addItem(41, "Auto-Listen while dragging", true, autoListen);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this](int res)
+    {
+        auto toggleBool = [this](const char* id)
+        {
+            const auto* raw = processor.apvts.getRawParameterValue(id);
+            setParamValue(id, (raw != nullptr && raw->load(std::memory_order_relaxed) > 0.5f) ? 0.0f : 1.0f);
+        };
+        if (res == 1) toggleBool("band_solo");
+        else if (res == 2) toggleBool("delta_listen");
+        else if (res == 3) toggleBool("sc_listen");
+        else if (res >= 11 && res < 11 + SDEQProcessor::kNumBands)
+            setParamValue("sc_listen_band", static_cast<float>(res - 11));
+        else if (res == 41)
+        {
+            autoListen = !autoListen;
+            eqGraph.setAutoListen(autoListen);
+        }
+    });
+}
+
+void SDEQEditor::showAutoGainMenu(juce::Component* target)
+{
+    juce::PopupMenu m;
+    m.addItem(1, "Auto Gain Dynamic GR Compensation", true, processor.isAutoGainDyn());
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this](int res)
+    {
+        if (res == 1)
+        {
+            const auto* raw = processor.apvts.getRawParameterValue("auto_gain_dyn");
+            setParamValue("auto_gain_dyn", (raw != nullptr && raw->load(std::memory_order_relaxed) > 0.5f) ? 0.0f : 1.0f);
+        }
+    });
+}
+
 void SDEQEditor::mouseDown(const juce::MouseEvent& e)
 {
-    if (!e.mods.isPopupMenu()) return;
+    if (!e.mods.isPopupMenu())
+    {
+        // Clicking the meter clears a latched clip indicator.
+        if (clipLatched)
+        {
+            const Layout L = computeLayout(getWidth(), getHeight());
+            const juce::Rectangle<float> meterRect(L.meterX, L.graphY, L.meterW, L.graphH);
+            if (meterRect.contains(e.position))
+            {
+                clipLatched = false;
+                repaint(meterRect.toNearestInt());
+            }
+        }
+        return;
+    }
     if (e.eventComponent == &modeBtn) { showModeMenu(&modeBtn); return; }
     if (e.eventComponent == &scBtn)   { showScMenu(&scBtn);     return; }
     if (e.eventComponent == &abBtn)   { showAbMenu(&abBtn);     return; }
+    if (e.eventComponent == &rangeBtn) { showAnalyserMenu(&rangeBtn); return; }
+    if (e.eventComponent == &charBtn)  { showCharacterMenu(&charBtn); return; }
+    if (e.eventComponent == &soloBtn)  { showListenMenu(&soloBtn); return; }
+    if (e.eventComponent == &autoBtn)  { showAutoGainMenu(&autoBtn); return; }
     for (int i = 0; i < processor.getNumBands(); ++i)
     {
         if (e.eventComponent == &bandBtns[static_cast<size_t>(i)])
@@ -823,11 +1490,14 @@ void SDEQEditor::drawStaticLayer(juce::Graphics& g)
         g.drawText("SD-AUDIO", linkedTextRect(ox + 506.0f * sc, L.headerY, 72.0f * sc, L.headerH, brandFont),
                    juce::Justification::centredLeft);
 
-        // 45-degree PCB trace under top bar (y = 30) with endpoint vias
+        // 45-degree PCB trace under top bar (y = 30) with endpoint vias.
+        // It stretches to the right edge when the window is wider than
+        // the 860 canvas.
         const float ty = ui::snapForWidth(oy + 30.0f * sc, subW);
-        ui::strokePolyline(g, { { ox + 14.0f * sc, ty }, { ox + 846.0f * sc, ty } }, pal.textMain, subW);
+        const float traceR = ox + 846.0f * sc + L.extraW;
+        ui::strokePolyline(g, { { ox + 14.0f * sc, ty }, { traceR, ty } }, pal.textMain, subW);
         ui::drawVia(g, ox + 14.0f * sc, ty, 3.6f * sc, pal.mainAccent);
-        ui::drawVia(g, ox + 846.0f * sc, ty, 3.6f * sc, pal.mainAccent);
+        ui::drawVia(g, traceR, ty, 3.6f * sc, pal.mainAccent);
     }
 
     // --- Graph Corner Target Brackets ---
@@ -849,8 +1519,8 @@ void SDEQEditor::drawStaticLayer(juce::Graphics& g)
         const juce::Font lrFont = handMono(lnf, 10.5f, sc);
         g.setColour(pal.textMain);
         g.setFont(lrFont);
-        g.drawText("L", linkedTextRect(mx + 6.0f * sc, my + mh - 23.0f * sc, 14.0f * sc, 12.0f * sc, lrFont), juce::Justification::centred);
-        g.drawText("R", linkedTextRect(mx + 24.0f * sc, my + mh - 23.0f * sc, 14.0f * sc, 12.0f * sc, lrFont), juce::Justification::centred);
+        // "L"/"R" peak-hold numbers are drawn in the dynamic layer
+        // (they change with the signal); the bars stay here.
 
         auto drawLabel = [&](const juce::String& label, float y)
         {
@@ -966,11 +1636,13 @@ void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
     // --- Column 1 header integrated status pill ---
     const bool bypOn = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
     const bool soloOn = processor.apvts.getRawParameterValue("band_solo")->load() > 0.5f;
+    const bool scListenOn = processor.isScListen();
+    const bool deltaOn = processor.isDeltaListen();
     const auto pRect = statusPillRect(L);
     const juce::Colour pillBg = bypOn ? pal.subDecor
-                              : (bp.active || soloOn) ? pal.mainAccent
+                              : (bp.active || soloOn || scListenOn || deltaOn) ? pal.mainAccent
                               : pal.textDisabled;
-    const juce::Colour pillFg = (bypOn || bp.active || soloOn) ? pal.textMain : pal.textInverted;
+    const juce::Colour pillFg = (bypOn || bp.active || soloOn || scListenOn || deltaOn) ? pal.textMain : pal.textInverted;
     g.setColour(pillBg);
     g.fillRoundedRectangle(pRect, pRect.getHeight() * 0.5f);
     g.setColour(pillFg);
@@ -978,6 +1650,8 @@ void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
         const juce::Font pillFont = handMono(lnf, 10.5f, sc);
         g.setFont(pillFont);
         const juce::String stPill = bypOn ? "BYPASSED"
+                                  : scListenOn ? ("SC B" + juce::String(processor.getScListenBand() + 1))
+                                  : deltaOn ? "DELTA"
                                   : soloOn ? ("B" + juce::String(selectedBand + 1) + " // SOLO")
                                   : bp.active ? ("B" + juce::String(selectedBand + 1) + " // ACTIVE")
                                   : ("B" + juce::String(selectedBand + 1) + " // MUTED");
@@ -985,7 +1659,9 @@ void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
     }
 
     // --- 14-Segment Output Meter bars (top segment turns dark ink on clip) ---
-    const bool clipped = processor.consumeOutputClipped();
+    // The clip flag is latched in the editor (timer consumes the
+    // processor flag); clicking the meter clears the latch.
+    const bool clipped = clipLatched;
     const float mx = L.meterX, my = L.graphY, mw = L.meterW, mh = L.graphH;
     const float dbL = meterPeakL > 1e-6f ? 20.0f * std::log10(meterPeakL) : -60.0f;
     const float dbR = meterPeakR > 1e-6f ? 20.0f * std::log10(meterPeakR) : -60.0f;
@@ -1003,6 +1679,38 @@ void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
         g.fillRect(mx + 9.0f * sc, sy, 8.0f * sc, std::max(1.5f, pitch - 1.8f * sc));
         g.setColour(litR ? (s >= 12 ? pal.textMain : pal.mainAccent) : pal.borderLine);
         g.fillRect(mx + 27.0f * sc, sy, 8.0f * sc, std::max(1.5f, pitch - 1.8f * sc));
+    }
+    // dBFS scale ticks (0 / -6 / -12 / -24) across both bars. Numeric
+    // labels do not fit the 124 px meter column; the peak-hold
+    // numbers below give the exact dBFS values.
+    {
+        const float barTop = my + 13.0f * sc;
+        g.setColour(pal.borderLine);
+        for (float tickDb : { 0.0f, -6.0f, -12.0f, -24.0f })
+        {
+            const float tn = std::clamp((tickDb + 48.0f) / 48.0f, 0.0f, 1.0f);
+            const float tyTick = barTop + barH * (1.0f - tn);
+            g.drawLine(mx + 6.0f * sc, tyTick, mx + 38.0f * sc, tyTick, 1.0f);
+        }
+    }
+    // Peak-hold numbers (dBFS) under the bars, and a latched CLIP
+    // label at the top of the meter column.
+    {
+        const juce::Font peakFont = handMono(lnf, 10.5f, sc);
+        g.setFont(peakFont);
+        g.setColour(pal.textMain);
+        g.drawText("L " + juce::String(peakHoldDbL, 1),
+                   linkedTextRect(mx + 6.0f * sc, my + mh - 24.0f * sc, 46.0f * sc, 11.0f * sc, peakFont),
+                   juce::Justification::left);
+        g.drawText("R " + juce::String(peakHoldDbR, 1),
+                   linkedTextRect(mx + 6.0f * sc, my + mh - 12.0f * sc, 46.0f * sc, 11.0f * sc, peakFont),
+                   juce::Justification::left);
+        if (clipLatched)
+        {
+            g.setColour(pal.mainAccent);
+            g.drawText("CLIP", linkedTextRect(mx + 6.0f * sc, my + 1.0f * sc, 34.0f * sc, 11.0f * sc, peakFont),
+                       juce::Justification::left);
+        }
     }
 
     // --- Right Meter Column readout values (incl. moved live GR) ---
@@ -1062,7 +1770,12 @@ void SDEQEditor::drawDynamicLayer(juce::Graphics& g)
     };
 
     drawKnobLabels(freqKnob, "FREQ", fTxt);
-    drawKnobLabels(gainKnob, "GAIN", signedDb(bp.gainDb), !gainKnob.isEnabled());
+    // Effective gain (Gain Scale applied), marked with "*" when the
+    // scale is not 100%; the raw value is in the knob tooltip.
+    const float effScale = processor.getScaleMul();
+    const juce::String gainVal = std::abs(effScale - 1.0f) > 0.001f
+        ? signedDb(bp.gainDb * effScale) + " *" : signedDb(bp.gainDb);
+    drawKnobLabels(gainKnob, "GAIN", gainVal, !gainKnob.isEnabled());
     drawKnobLabels(qKnob,    "Q",    juce::String(bp.q, 2) + " Q");
 
     drawKnobLabels(dynRngKnob, "DYN RNG", signedDb(bp.dynRangeDb));
@@ -1079,21 +1792,25 @@ void SDEQEditor::resized()
 {
     const Layout L = computeLayout(getWidth(), getHeight());
     const float sc = L.sc;
-    const float ox = L.ox, oy = L.oy;
+    const float ox = L.ox;
     lnf.setUiScale(sc);
     staticCacheValid = false;
 
     eqGraph.setBounds(juce::Rectangle<float>(L.graphX, L.graphY, L.graphW, L.graphH).toNearestInt());
 
-    // Top bar controls (y = 6..26, full width)
+    // Top bar controls (y = 6..26, full width). The right-hand cluster
+    // (range/keys/pre/frz/tilt) follows the widened graph edge.
     presetBox.setBounds(juce::Rectangle<float>(ox + 298.0f * sc, L.headerY, 120.0f * sc, L.headerH).toNearestInt());
     abBtn.setBounds(juce::Rectangle<float>(ox + 423.0f * sc, L.headerY, 28.0f * sc, L.headerH).toNearestInt());
     charBtn.setBounds(juce::Rectangle<float>(ox + 456.0f * sc, L.headerY, 38.0f * sc, L.headerH).toNearestInt());
-    rangeBtn.setBounds(juce::Rectangle<float>(ox + 592.0f * sc, L.headerY, 46.0f * sc, L.headerH).toNearestInt());
-    keysBtn.setBounds(juce::Rectangle<float>(ox + 642.0f * sc, L.headerY, 46.0f * sc, L.headerH).toNearestInt());
-    preBtn.setBounds(juce::Rectangle<float>(ox + 692.0f * sc, L.headerY, 44.0f * sc, L.headerH).toNearestInt());
-    frzBtn.setBounds(juce::Rectangle<float>(ox + 740.0f * sc, L.headerY, 46.0f * sc, L.headerH).toNearestInt());
-    tiltBtn.setBounds(juce::Rectangle<float>(ox + 790.0f * sc, L.headerY, 56.0f * sc, L.headerH).toNearestInt());
+    undoBtn.setBounds(juce::Rectangle<float>(ox + 158.0f * sc, L.headerY, 34.0f * sc, L.headerH).toNearestInt());
+    redoBtn.setBounds(juce::Rectangle<float>(ox + 196.0f * sc, L.headerY, 34.0f * sc, L.headerH).toNearestInt());
+    userBtn.setBounds(juce::Rectangle<float>(ox + 234.0f * sc, L.headerY, 58.0f * sc, L.headerH).toNearestInt());
+    rangeBtn.setBounds(juce::Rectangle<float>(ox + 592.0f * sc + L.extraW, L.headerY, 46.0f * sc, L.headerH).toNearestInt());
+    keysBtn.setBounds(juce::Rectangle<float>(ox + 642.0f * sc + L.extraW, L.headerY, 46.0f * sc, L.headerH).toNearestInt());
+    preBtn.setBounds(juce::Rectangle<float>(ox + 692.0f * sc + L.extraW, L.headerY, 44.0f * sc, L.headerH).toNearestInt());
+    frzBtn.setBounds(juce::Rectangle<float>(ox + 740.0f * sc + L.extraW, L.headerY, 46.0f * sc, L.headerH).toNearestInt());
+    tiltBtn.setBounds(juce::Rectangle<float>(ox + 790.0f * sc + L.extraW, L.headerY, 56.0f * sc, L.headerH).toNearestInt());
 
     const float colW = L.colW;
     const float c1x = L.c1x, c2x = L.c2x, c3x = L.c3x;
@@ -1101,7 +1818,7 @@ void SDEQEditor::resized()
     // Column 1: fixed 4x7 band button grid (positions never shift when num_bands changes)
     constexpr int bbCols = 4;
     constexpr int bbRowsMax = 7;
-    const float activeY = oy + 424.0f * sc;
+    const float activeY = L.controlsTop + 124.0f * sc;
     const float bbPitch = (activeY - L.controlsTop) / static_cast<float>(bbRowsMax);
     const float bbH = bbPitch - 3.5f * sc;
     const float bbW = colW / static_cast<float>(bbCols) - 3.0f * sc;
@@ -1112,7 +1829,11 @@ void SDEQEditor::resized()
         return juce::Rectangle<float>(bx, by, bbW, bbH).toNearestInt();
     };
     for (int i = 0; i < SDEQProcessor::kNumBands; ++i)
-        bandBtns[static_cast<size_t>(i)].setBounds(bandBtnBounds(i));
+    {
+        bandBtns[static_cast<size_t>(i)].setBounds(bandBtnBounds(bandSlot[static_cast<size_t>(i)]));
+        if (grBars[static_cast<size_t>(i)] != nullptr)
+            grBars[static_cast<size_t>(i)]->setBounds(bandBtns[static_cast<size_t>(i)].getBounds());
+    }
     plusBtn.setBounds(bandBtnBounds(processor.getNumBands()));
     minusBtn.setBounds(bandBtnBounds(processor.getNumBands() + 1));
 
@@ -1124,7 +1845,7 @@ void SDEQEditor::resized()
     for (int i = 0; i < 8; ++i)
     {
         const float tx = c1x + 2.0f * sc + static_cast<float>(i % 4) * (typeW + 3.0f * sc);
-        const float ty = oy + 448.0f * sc + static_cast<float>(i / 4) * 30.0f * sc;
+        const float ty = L.controlsTop + 148.0f * sc + static_cast<float>(i / 4) * 30.0f * sc;
         typeBtns[static_cast<size_t>(i)].setBounds(juce::Rectangle<float>(tx, ty, typeW, 22.0f * sc).toNearestInt());
     }
 
@@ -1133,7 +1854,7 @@ void SDEQEditor::resized()
     freqKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.26f - kr2, L.knobTopY - kr2, kr2 * 2.0f, kr2 * 2.0f).toNearestInt());
     gainKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.74f - kr2, L.knobTopY - kr2, kr2 * 2.0f, kr2 * 2.0f).toNearestInt());
     qKnob.setBounds(juce::Rectangle<float>(c2x + colW * 0.26f - kr2, L.knobBotY - kr2, kr2 * 2.0f, kr2 * 2.0f).toNearestInt());
-    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.52f, oy + 448.0f * sc, colW * 0.46f, 20.0f * sc).toNearestInt());
+    modeBtn.setBounds(juce::Rectangle<float>(c2x + colW * 0.52f, L.controlsTop + 148.0f * sc, colW * 0.46f, 20.0f * sc).toNearestInt());
 
     const float btnY = L.bottomBtnY;
     soloBtn.setBounds(juce::Rectangle<float>(c2x + 2.0f * sc, btnY, halfW, 20.0f * sc).toNearestInt());
@@ -1149,8 +1870,8 @@ void SDEQEditor::resized()
     outKnob.setBounds(juce::Rectangle<float>(x3[1] - kr3, L.knobBotY - kr3, kr3 * 2.0f, kr3 * 2.0f).toNearestInt());
     scaleKnob.setBounds(juce::Rectangle<float>(x3[2] - kr3, L.knobBotY - kr3, kr3 * 2.0f, kr3 * 2.0f).toNearestInt());
 
-    scBtn.setBounds(juce::Rectangle<float>(c3x + 2.0f * sc, oy + 448.0f * sc, halfW, 20.0f * sc).toNearestInt());
-    autoBtn.setBounds(juce::Rectangle<float>(c3x + halfW + 6.0f * sc, oy + 448.0f * sc, halfW, 20.0f * sc).toNearestInt());
+    scBtn.setBounds(juce::Rectangle<float>(c3x + 2.0f * sc, L.controlsTop + 148.0f * sc, halfW, 20.0f * sc).toNearestInt());
+    autoBtn.setBounds(juce::Rectangle<float>(c3x + halfW + 6.0f * sc, L.controlsTop + 148.0f * sc, halfW, 20.0f * sc).toNearestInt());
     bypassBtn.setBounds(juce::Rectangle<float>(c3x + 2.0f * sc, btnY, halfW, 20.0f * sc).toNearestInt());
     resetBtn.setBounds(juce::Rectangle<float>(c3x + halfW + 6.0f * sc, btnY, halfW, 20.0f * sc).toNearestInt());
 }
@@ -1161,6 +1882,17 @@ void SDEQEditor::timerCallback()
     const float pkR = processor.peakR.load(std::memory_order_relaxed);
     meterPeakL = std::max(pkL, meterPeakL * 0.85f);
     meterPeakR = std::max(pkR, meterPeakR * 0.85f);
+
+    // Latched clip: consume the processor flag here (once per frame)
+    // instead of in paint(), so the indicator stays lit until the
+    // user clicks the meter.
+    if (processor.consumeOutputClipped())
+        clipLatched = true;
+    // Peak hold in dBFS: rise instantly, fall ~1.2 dB/s.
+    const float dbPkL = pkL > 1e-6f ? 20.0f * std::log10(pkL) : -60.0f;
+    const float dbPkR = pkR > 1e-6f ? 20.0f * std::log10(pkR) : -60.0f;
+    peakHoldDbL = std::max(dbPkL, peakHoldDbL - 0.02f);
+    peakHoldDbR = std::max(dbPkR, peakHoldDbR - 0.02f);
 
     const bool isSilent = (meterPeakL < 0.0000316f && meterPeakR < 0.0000316f);
     const bool userActive = isMouseOverOrDragging(true);
@@ -1184,6 +1916,8 @@ void SDEQEditor::timerCallback()
     const Layout L = computeLayout(getWidth(), getHeight());
     const float sc = L.sc;
     eqGraph.repaint();
+    for (auto& bar : grBars)
+        if (bar != nullptr) bar->repaint();
     repaint(juce::Rectangle<float>(L.meterX, L.graphY, L.meterW, L.graphH).toNearestInt());
     repaint(statusPillRect(L).toNearestInt().expanded(2));
     for (auto* knob : { &freqKnob, &gainKnob, &qKnob, &dynRngKnob, &dynThrKnob,

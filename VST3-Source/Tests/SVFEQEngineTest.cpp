@@ -45,6 +45,34 @@ float sinePeak(SVFBand& band, float freqHz, double sr, int numSamples)
     }
     return peak;
 }
+
+// Same, with an explicit amplitude (for below-threshold checks).
+float sinePeakAmp(SVFBand& band, float freqHz, float amp, double sr, int numSamples)
+{
+    float peak = 0.0f;
+    for (int n = 0; n < numSamples; ++n)
+    {
+        const float x = amp * std::sin(6.28318530718f * freqHz * static_cast<float>(n) / static_cast<float>(sr));
+        float l = x, r = x;
+        band.processSample(l, r, 0.0f, 0.0f);
+        if (n > numSamples - static_cast<int>(sr / 10))
+            peak = std::max(peak, std::abs(l));
+    }
+    return peak;
+}
+
+// Run a sine through a band and return the live dynamic gain after
+// settling (for detector / response-curve checks).
+float dynGainAfter(SVFBand& band, float freqHz, float amp, double sr, int numSamples)
+{
+    for (int n = 0; n < numSamples; ++n)
+    {
+        const float x = amp * std::sin(6.28318530718f * freqHz * static_cast<float>(n) / static_cast<float>(sr));
+        float l = x, r = x;
+        band.processSample(l, r, 0.0f, 0.0f);
+    }
+    return band.getLiveDynGainDb();
+}
 } // namespace
 
 int main()
@@ -164,17 +192,23 @@ int main()
               "36 dB LP sine at fc is -9.03 dB (sample path)");
     }
 
-    // 2d. BandPass 36 dB/oct stays 2 stages in both the sample path and
-    // the evaluation formula (the 3-stage change is HP/LP only), so the
-    // graph curve and Auto Gain agree with the audio. At fc the bandpass
-    // passes at 0 dB in both paths; one and two octaves above fc the
-    // audio and the evaluation agree, so the slope agrees too.
+    // 2d. BandPass 36 dB/oct is 3 stages (2027-01-01): the same stage
+    // rule as HP/LP 36 dB/oct, so the graph curve and Auto Gain agree
+    // with the audio. At fc the bandpass passes at 0 dB in both paths
+    // (a bandpass peaks at fc whatever the stage count, so the fc
+    // value cannot discriminate 2 from 3 stages); the discriminator
+    // is one octave out, about -9.9 dB for 3 stages vs about -6.6 dB
+    // for the old 2 stages, and about -27.7 dB two octaves out vs
+    // about -18.5 dB for 2 stages.
     {
         SVFBand band;
         band.prepare(sr);
         BandParams p; p.type = FilterType::BandPass; p.freqHz = 1000.0f; p.q = 0.7071f;
         p.slope = FilterSlope::dB36; p.active = true;
         const float evalDb = db(band.evalMagnitudeSq(2000.0f, p, 1.0f));
+        check(evalDb < -8.5f && evalDb > -11.0f, "36 dB BP eval is about -9.9 dB one octave above fc (3 stages)");
+        const float evalDb2 = db(band.evalMagnitudeSq(4000.0f, p, 1.0f));
+        check(evalDb2 < -25.0f && evalDb2 > -30.0f, "36 dB BP eval is about -27.7 dB two octaves above fc (3 stages)");
         band.setTarget(p, 1.0f);
         const float peak = sinePeak(band, 2000.0f, sr, 48000);
         const float audioDb = 20.0f * std::log10(std::max(1e-9f, peak / 0.5f));
@@ -184,7 +218,6 @@ int main()
         const float audioFcDb = 20.0f * std::log10(std::max(1e-9f, peakFc / 0.5f));
         check(std::abs(evalFcDb) < 0.3f && std::abs(audioFcDb) < 0.5f,
               "36 dB BP is 0 dB at fc in evaluation and audio");
-        const float evalDb2 = db(band.evalMagnitudeSq(4000.0f, p, 1.0f));
         const float peak2 = sinePeak(band, 4000.0f, sr, 48000);
         const float audioDb2 = 20.0f * std::log10(std::max(1e-9f, peak2 / 0.5f));
         check(std::abs(audioDb2 - evalDb2) < 1.0f, "36 dB BP audio matches evaluation two octaves above fc");
@@ -767,6 +800,311 @@ int main()
         const float peak8k = sinePeak(band, 8000.0f, sr, 48000);
         check(peak8k < 0.45f, "dyn cut engages at new frequency after Dyn Range raised");
         check(band.getLiveDynGainDb() < -1.0f, "dyn gain active at new frequency");
+    }
+
+    // 15. Butterworth slope: HP/LP 24/36/48 dB/oct are -3.01 dB at fc
+    // (per-order pole Q: 4th order 0.541/1.306) instead of -6.02/
+    // -9.03/-12.04 dB for the legacy same-Q cascade at Q = 0.7071.
+    // Off by default; the user Q is ignored while on.
+    {
+        SVFBand band;
+        band.prepare(sr);
+        const float q = 0.7071f;
+        BandParams lp24; lp24.type = FilterType::LowPass; lp24.freqHz = 1000.0f; lp24.q = q;
+        lp24.slope = FilterSlope::dB24; lp24.active = true;
+        check(near(db(band.evalMagnitudeSq(1000.0f, lp24, 1.0f)), -6.02f, 0.3f),
+              "legacy 24 dB LP eval is -6.02 dB at fc");
+        band.setButterworthSlope(true);
+        check(near(db(band.evalMagnitudeSq(1000.0f, lp24, 1.0f)), -3.01f, 0.3f),
+              "Butterworth 24 dB LP eval is -3.01 dB at fc");
+        BandParams hp36; hp36.type = FilterType::HighPass; hp36.freqHz = 1000.0f; hp36.q = q;
+        hp36.slope = FilterSlope::dB36; hp36.active = true;
+        check(near(db(band.evalMagnitudeSq(1000.0f, hp36, 1.0f)), -3.01f, 0.3f),
+              "Butterworth 36 dB HP eval is -3.01 dB at fc");
+        BandParams lp48; lp48.type = FilterType::LowPass; lp48.freqHz = 1000.0f; lp48.q = q;
+        lp48.slope = FilterSlope::dB48; lp48.active = true;
+        check(near(db(band.evalMagnitudeSq(1000.0f, lp48, 1.0f)), -3.01f, 0.3f),
+              "Butterworth 48 dB LP eval is -3.01 dB at fc");
+        band.setButterworthSlope(false);
+        check(near(db(band.evalMagnitudeSq(1000.0f, lp48, 1.0f)), -12.04f, 0.3f),
+              "legacy 48 dB LP eval is -12.04 dB at fc again after switching off");
+        // Audio: 1 kHz sine through a Butterworth 24 dB LP at fc = 1 kHz.
+        SVFBand audio;
+        audio.prepare(sr);
+        audio.setButterworthSlope(true);
+        audio.setTarget(lp24, 1.0f);
+        const float peak = sinePeak(audio, 1000.0f, sr, 48000);
+        check(near(peak, 0.5f * std::pow(10.0f, -3.01f / 20.0f), 0.015f),
+              "Butterworth 24 dB LP sine at fc is -3 dB (sample path)");
+    }
+
+    // 16. Dynamic Cut: with Dyn Range set, the envelope moves the
+    // HPF/LPF cutoff when enabled; off by default (test 8 pins the
+    // legacy behaviour). Loud 500 Hz sine through an HPF at 200 Hz,
+    // 24 dB/oct, Dyn Range -12 dB, threshold -24 dB: the cutoff
+    // doubles to 400 Hz, so the 500 Hz tone is cut by ~2.9 dB
+    // instead of ~0.2 dB.
+    {
+        auto hpPeak = [&](bool cutOn, float amp) {
+            SVFBand band;
+            band.prepare(sr);
+            band.setDynCutEnabled(cutOn);
+            BandParams p; p.type = FilterType::HighPass; p.freqHz = 200.0f; p.q = 0.71f;
+            p.slope = FilterSlope::dB24; p.active = true;
+            p.dynRangeDb = -12.0f; p.dynThreshDb = -24.0f; p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+            band.setTarget(p, 1.0f);
+            return sinePeakAmp(band, 500.0f, amp, sr, 48000);
+        };
+        const float offPeak = hpPeak(false, 0.5f);
+        const float onPeak = hpPeak(true, 0.5f);
+        std::printf("  dyn cut HPF: off=%.4f on=%.4f\n", static_cast<double>(offPeak), static_cast<double>(onPeak));
+        check(offPeak > 0.47f, "dynamic cut off: loud 500 Hz passes the 200 Hz HPF");
+        check(onPeak < 0.40f && onPeak > 0.30f, "dynamic cut on: loud 500 Hz is cut as the HPF moves to 400 Hz");
+        // Below threshold the cutoff does not move, even with cut on.
+        const float quietOff = hpPeak(false, 0.01f);
+        const float quietOn = hpPeak(true, 0.01f);
+        check(std::abs(quietOn - quietOff) < 0.0005f, "dynamic cut: quiet signal leaves the cutoff unmoved");
+        // The live octave shift reads +1.0 for the HPF at full range,
+        // and -1.0 for an LPF (cutoff moves down).
+        {
+            SVFBand band;
+            band.prepare(sr);
+            band.setDynCutEnabled(true);
+            BandParams p; p.type = FilterType::HighPass; p.freqHz = 200.0f; p.q = 0.71f;
+            p.slope = FilterSlope::dB24; p.active = true;
+            p.dynRangeDb = -12.0f; p.dynThreshDb = -24.0f; p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+            band.setTarget(p, 1.0f);
+            (void) dynGainAfter(band, 500.0f, 0.5f, sr, 48000);
+            check(near(band.getLiveDynCutOctaves(), 1.0f, 0.15f), "dynamic cut HPF live shift is +1 octave at full range");
+        }
+        {
+            SVFBand band;
+            band.prepare(sr);
+            band.setDynCutEnabled(true);
+            BandParams p; p.type = FilterType::LowPass; p.freqHz = 4000.0f; p.q = 0.71f;
+            p.slope = FilterSlope::dB24; p.active = true;
+            p.dynRangeDb = -12.0f; p.dynThreshDb = -24.0f; p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+            band.setTarget(p, 1.0f);
+            (void) dynGainAfter(band, 2000.0f, 0.5f, sr, 48000);
+            check(near(band.getLiveDynCutOctaves(), -1.0f, 0.15f), "dynamic cut LPF live shift is -1 octave at full range");
+        }
+    }
+
+    // 17. Dynamic knee and ratio change the response curve; the
+    // defaults (knee 0 dB, ratio 1) are exactly the legacy linear ramp
+    // (full Dyn Range at 12 dB over threshold).
+    {
+        auto gainFor = [&](float kneeDb, float ratio, float threshDb) {
+            SVFBand band;
+            band.prepare(sr);
+            band.setDynKneeDb(kneeDb);
+            band.setDynRatio(ratio);
+            auto p = bell(1000.0f, 0.0f, 1.0f);
+            p.dynRangeDb = -12.0f; p.dynThreshDb = threshDb; p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+            band.setTarget(p, 1.0f);
+            return dynGainAfter(band, 1000.0f, 0.5f, sr, 48000);
+        };
+        // Envelope is ~18 dB over a -24 dB threshold: legacy saturates.
+        const float legacy = gainFor(0.0f, 1.0f, -24.0f);
+        const float r2 = gainFor(0.0f, 2.0f, -24.0f);
+        const float r4 = gainFor(0.0f, 4.0f, -24.0f);
+        std::printf("  dyn knee/ratio: legacy=%.3f ratio2=%.3f ratio4=%.3f\n",
+                    static_cast<double>(legacy), static_cast<double>(r2), static_cast<double>(r4));
+        check(near(legacy, -12.0f, 0.5f), "dyn legacy ratio 1 saturates at -12 dB");
+        check(r2 > -10.0f && r2 < -7.0f, "dyn ratio 2 reaches about -8.9 dB over threshold");
+        check(r4 > -6.0f && r4 < -3.0f, "dyn ratio 4 reaches about -4.4 dB over threshold");
+        // Envelope ~-6 dB, threshold -3 dB: the hard knee is exactly 0
+        // below threshold, while a 12 dB soft knee already responds.
+        const float atThrLegacy = gainFor(0.0f, 1.0f, -3.0f);
+        const float atThrKnee = gainFor(12.0f, 1.0f, -3.0f);
+        check(std::abs(atThrLegacy) < 1e-9f, "dyn hard knee is 0 below threshold");
+        check(atThrKnee < -0.1f && atThrKnee > -1.5f, "dyn 12 dB knee responds below threshold");
+    }
+
+    // 18. RMS detection reads ~3 dB lower than Peak on a sine, so the
+    // same threshold cuts less. Peak is the default.
+    {
+        auto gainFor = [&](bool rms) {
+            SVFBand band;
+            band.prepare(sr);
+            band.setDynRmsDetect(rms);
+            auto p = bell(1000.0f, 0.0f, 1.0f);
+            p.dynRangeDb = -12.0f; p.dynThreshDb = -12.0f; p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+            band.setTarget(p, 1.0f);
+            return dynGainAfter(band, 1000.0f, 0.5f, sr, 48000);
+        };
+        const float peak = gainFor(false);
+        const float rms = gainFor(true);
+        std::printf("  dyn peak/rms: peak=%.3f rms=%.3f\n",
+                    static_cast<double>(peak), static_cast<double>(rms));
+        check(peak < -4.0f && peak > -7.5f, "dyn Peak detection gain at -12 dB threshold");
+        check(rms > peak + 1.5f && rms < -1.0f, "dyn RMS detection cuts less than Peak on a sine");
+    }
+
+    // 19. Sidechain pre-filter custom cutoffs: a 100 Hz sine is stopped
+    // by the High4k preset but passes when the HP cutoff is moved to
+    // 50 Hz; a 1 kHz sine is cut down by the Low250 preset but passes
+    // when the LP cutoff is moved to 4 kHz. Presets are unchanged by
+    // default (custom cutoff <= 0 means "preset frequency").
+    {
+        auto hpGain = [&](float customHz) {
+            SVFBand band;
+            band.prepare(sr);
+            if (customHz > 0.0f) band.setScHpFreqHz(customHz);
+            auto p = bell(1000.0f, 0.0f, 1.0f);
+            p.dynRangeDb = -12.0f; p.dynThreshDb = -24.0f; p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+            p.scFilter = SidechainFilter::High4k;
+            band.setTarget(p, 1.0f);
+            return dynGainAfter(band, 100.0f, 0.5f, sr, 48000);
+        };
+        const float presetHp = hpGain(-1.0f);
+        const float customHp = hpGain(50.0f);
+        check(std::abs(presetHp) < 1e-9f, "SC High4k preset blocks a 100 Hz detector tone");
+        check(customHp < -6.0f, "SC custom 50 Hz HP passes a 100 Hz detector tone");
+        auto lpGain = [&](float customHz) {
+            SVFBand band;
+            band.prepare(sr);
+            if (customHz > 0.0f) band.setScLpFreqHz(customHz);
+            auto p = bell(1000.0f, 0.0f, 1.0f);
+            p.dynRangeDb = -12.0f; p.dynThreshDb = -24.0f; p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+            p.scFilter = SidechainFilter::Low250;
+            band.setTarget(p, 1.0f);
+            return dynGainAfter(band, 1000.0f, 0.5f, sr, 48000);
+        };
+        const float presetLp = lpGain(-1.0f);
+        const float customLp = lpGain(4000.0f);
+        check(presetLp < -3.0f && presetLp > -8.0f, "SC Low250 preset cuts a 1 kHz detector tone down");
+        check(customLp < -10.0f, "SC custom 4 kHz LP passes a 1 kHz detector tone");
+    }
+
+    // 20. Decramp for HPF/LPF is optional and off by default: at
+    // fc = 18 kHz a Q = 1.0 HP is 0 dB at fc without it, about
+    // -10.5 dB with it (qEff = 1.0 * sin(w0)/w0 = 0.30).
+    {
+        SVFBand band;
+        band.prepare(sr);
+        BandParams hp; hp.type = FilterType::HighPass; hp.freqHz = 18000.0f; hp.q = 1.0f;
+        hp.slope = FilterSlope::dB12; hp.active = true;
+        const float legacyDb = db(band.evalMagnitudeSq(18000.0f, hp, 1.0f));
+        check(std::abs(legacyDb) < 0.3f, "HP decramp off (default) is 0 dB at fc at 18 kHz, Q 1.0");
+        band.setDecrampHpLp(true);
+        const float decDb = db(band.evalMagnitudeSq(18000.0f, hp, 1.0f));
+        check(decDb < -9.0f && decDb > -12.0f, "HP decramp on is about -10.5 dB at fc at 18 kHz, Q 1.0");
+        band.setTarget(hp, 1.0f);
+        const float peak = sinePeak(band, 18000.0f, sr, 48000);
+        const float audioDb = 20.0f * std::log10(std::max(1e-9f, peak / 0.5f));
+        check(std::abs(audioDb - decDb) < 1.0f, "HP decramp on audio matches evaluation at fc");
+        band.setDecrampHpLp(false);
+        check(std::abs(db(band.evalMagnitudeSq(18000.0f, hp, 1.0f))) < 0.3f,
+              "HP decramp off again returns to 0 dB at fc");
+    }
+
+    // 21. S-1: the detector keeps the static fc while Dynamic Cut
+    // moves the audio cutoff. HPF fc = 200 Hz, Q = 4 (narrow
+    // detector BPF), Dyn Range -12 dB, threshold -12 dB, 0.5
+    // amplitude 200 Hz tone. A static detector reads the tone at
+    // ~0 dB (env -6 dB, 6 dB over threshold), so the live cut is
+    // ~+0.5 octave. A detector following fcEff would lose the tone
+    // (BPF at ~283 Hz, Q = 4, is ~-9 dB at 200 Hz) and settle near
+    // +0.2 octave instead.
+    {
+        SVFBand band;
+        band.prepare(sr);
+        band.setDynCutEnabled(true);
+        BandParams p; p.type = FilterType::HighPass; p.freqHz = 200.0f; p.q = 4.0f;
+        p.slope = FilterSlope::dB24; p.active = true;
+        p.dynRangeDb = -12.0f; p.dynThreshDb = -12.0f; p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+        band.setTarget(p, 1.0f);
+        for (int n = 0; n < 48000; ++n)
+        {
+            float l = 0.5f * std::sin(6.28318530718f * 200.0f * static_cast<float>(n) / static_cast<float>(sr));
+            float r = l;
+            band.processSample(l, r, 0.0f, 0.0f);
+        }
+        const float cut = band.getLiveDynCutOctaves();
+        std::printf("  S-1 static-fc detector live cut=%.3f octaves\n", static_cast<double>(cut));
+        check(cut > 0.38f && cut < 0.62f,
+              "S-1 detector keeps static fc: live cut is about +0.5 octave");
+    }
+
+    // 22. S-2: HPF/LPF report 0 dB live gain while Dynamic Cut is
+    // active (the envelope moves the cutoff, not the gain), and the
+    // cut shift itself is still reported. Bell still reports its
+    // live dynamic gain.
+    {
+        SVFBand hp;
+        hp.prepare(sr);
+        hp.setDynCutEnabled(true);
+        BandParams p; p.type = FilterType::HighPass; p.freqHz = 200.0f; p.q = 0.71f;
+        p.slope = FilterSlope::dB24; p.active = true;
+        p.dynRangeDb = -12.0f; p.dynThreshDb = -24.0f; p.dynAttackMs = 1.0f; p.dynReleaseMs = 80.0f;
+        hp.setTarget(p, 1.0f);
+        (void) dynGainAfter(hp, 500.0f, 0.5f, sr, 48000);
+        check(hp.getLiveDynGainDb() == 0.0f,
+              "S-2 HPF reports 0 dB live gain while Dynamic Cut is active");
+        check(near(hp.getLiveDynCutOctaves(), 1.0f, 0.15f),
+              "S-2 HPF still reports the +1 octave cut shift");
+
+        SVFBand lp;
+        lp.prepare(sr);
+        lp.setDynCutEnabled(true);
+        BandParams pl = p; pl.type = FilterType::LowPass; pl.freqHz = 4000.0f;
+        lp.setTarget(pl, 1.0f);
+        (void) dynGainAfter(lp, 2000.0f, 0.5f, sr, 48000);
+        check(lp.getLiveDynGainDb() == 0.0f,
+              "S-2 LPF reports 0 dB live gain while Dynamic Cut is active");
+        check(near(lp.getLiveDynCutOctaves(), -1.0f, 0.15f),
+              "S-2 LPF still reports the -1 octave cut shift");
+
+        SVFBand bellBand;
+        bellBand.prepare(sr);
+        auto pb = bell(1000.0f, 0.0f, 1.0f);
+        pb.dynRangeDb = -12.0f; pb.dynThreshDb = -24.0f; pb.dynAttackMs = 1.0f; pb.dynReleaseMs = 80.0f;
+        bellBand.setTarget(pb, 1.0f);
+        const float bg = dynGainAfter(bellBand, 1000.0f, 0.5f, sr, 48000);
+        check(near(bg, -12.0f, 0.5f), "S-2 Bell still reports its live dynamic gain (-12 dB)");
+    }
+
+    // 23. S-3: SoloFilter takes the Butterworth-slope and HP/LP
+    // decramp flags and matches the main path. HP 24 dB/oct at fc
+    // is -6.02 dB legacy vs -3.01 dB Butterworth; HP 12 dB/oct at
+    // 18 kHz, Q 1.0 is 0 dB with decramp off vs about -10.5 dB
+    // with it on (qEff = sin(w0)/w0 = 0.30). The 4-argument
+    // overload keeps both off, and toggling a flag with otherwise
+    // identical parameters must recompute (flag cache key).
+    {
+        auto soloPeak = [&](SoloFilter& solo, float freqHz, int numSamples) {
+            float peak = 0.0f;
+            for (int n = 0; n < numSamples; ++n)
+            {
+                float l = 0.5f * std::sin(6.28318530718f * freqHz * static_cast<float>(n) / static_cast<float>(sr));
+                float r = l;
+                solo.process(l, r, StereoMode::Stereo);
+                if (n > numSamples - static_cast<int>(sr / 10))
+                    peak = std::max(peak, std::abs(l));
+            }
+            return peak;
+        };
+        SoloFilter solo;
+        solo.prepare(sr);
+        solo.setParams(1000.0f, 0.7071f, FilterType::HighPass, FilterSlope::dB24);
+        check(near(soloPeak(solo, 1000.0f, 48000), 0.5f * std::pow(10.0f, -6.02f / 20.0f), 0.015f),
+              "S-3 solo HP 24 dB legacy is -6.02 dB at fc (4-arg overload)");
+        solo.setParams(1000.0f, 0.7071f, FilterType::HighPass, FilterSlope::dB24, true, false);
+        check(near(soloPeak(solo, 1000.0f, 48000), 0.5f * std::pow(10.0f, -3.01f / 20.0f), 0.015f),
+              "S-3 solo HP 24 dB Butterworth is -3.01 dB at fc");
+        solo.setParams(1000.0f, 0.7071f, FilterType::HighPass, FilterSlope::dB24, false, false);
+        check(near(soloPeak(solo, 1000.0f, 48000), 0.5f * std::pow(10.0f, -6.02f / 20.0f), 0.015f),
+              "S-3 solo HP 24 dB returns to -6.02 dB after Butterworth off");
+        solo.setParams(18000.0f, 1.0f, FilterType::HighPass, FilterSlope::dB12, false, false);
+        check(near(soloPeak(solo, 18000.0f, 48000), 0.5f, 0.02f),
+              "S-3 solo HP decramp off is 0 dB at fc at 18 kHz, Q 1.0");
+        solo.setParams(18000.0f, 1.0f, FilterType::HighPass, FilterSlope::dB12, false, true);
+        check(near(soloPeak(solo, 18000.0f, 48000), 0.5f * std::pow(10.0f, -10.45f / 20.0f), 0.02f),
+              "S-3 solo HP decramp on is about -10.5 dB at fc at 18 kHz, Q 1.0");
+        solo.setParams(1000.0f, 1.0f, FilterType::Bell, FilterSlope::dB12, true, true);
+        check(near(soloPeak(solo, 1000.0f, 48000), 0.5f, 0.02f),
+              "S-3 solo Bell stays unity at centre with Butterworth/decramp flags on");
     }
 
     std::printf(failures == 0 ? "ALL PASS\n" : "%d FAILURES\n", failures);

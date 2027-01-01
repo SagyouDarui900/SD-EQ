@@ -57,6 +57,17 @@ public:
     }
 
     int getMode() const noexcept { return targetMode; }
+
+    // Drive scales the input to the nonlinearities (1.0 = legacy).
+    // 0 drives the saturator with silence, so the saturated path
+    // contributes ~0: with mix 1 the output is ~silent, with mix 0
+    // it is the delayed dry signal.
+    void setDrive(float driveAmount) noexcept { drive = std::clamp(driveAmount, 0.0f, 2.0f); }
+    float getDrive() const noexcept { return drive; }
+    // Mix blends the saturated output with the delayed dry signal
+    // (1.0 = fully saturated, legacy; 0.0 = dry only).
+    void setMix(float mixAmount) noexcept { mix = std::clamp(mixAmount, 0.0f, 1.0f); }
+    float getMix() const noexcept { return mix; }
     static constexpr int getLatencySamples() noexcept { return kLatencySamples; }
     int getPrimeSteps() const noexcept { return primeSteps; } // replay length used on Character switch-on
     static constexpr int getHistorySize() noexcept { return kXHistSize; }
@@ -105,8 +116,8 @@ public:
             for (auto& ch : channels) ch.cancelPrime();
             osRunning = false;
         }
-        l = channels[0].process(l, hUp, hDn, osRunning, charOnBlend, nlBlend, dcCoeff);
-        r = channels[1].process(r, hUp, hDn, osRunning, charOnBlend, nlBlend, dcCoeff);
+        l = channels[0].process(l, hUp, hDn, osRunning, charOnBlend, nlBlend, dcCoeff, drive, mix);
+        r = channels[1].process(r, hUp, hDn, osRunning, charOnBlend, nlBlend, dcCoeff, drive, mix);
         if (targetMode == 0 && charOnBlend <= 0.0f)
             osRunning = false;
     }
@@ -125,9 +136,11 @@ public:
 
     // The two Character nonlinearities, identical constants to the
     // previous 1x implementation (std::tanh replaced by fastTanh).
-    static float nonlinearity(float x, float nlBlend) noexcept
+    // drive scales the waveshaper input before the +-2 clamp
+    // (1.0 = legacy).
+    static float nonlinearity(float x, float nlBlend, float drive = 1.0f) noexcept
     {
-        const float xc = std::clamp(x, -2.0f, 2.0f);
+        const float xc = std::clamp(x * drive, -2.0f, 2.0f);
         const float poly = xc - 0.035f * xc * xc * xc + 0.012f * xc * xc;
         if (nlBlend <= 0.0f) return poly;
         const float tanhC = (fastTanh(xc * 1.25f) + 0.025f * fastTanh(xc * xc * 1.5625f)) * 0.8f;
@@ -184,7 +197,7 @@ private:
         // One oversampled output sample (before the DC blocker) for the
         // input sample stored at wpIdx.
         float osSampleAt(int wpIdx, const std::array<float, kTaps>& hUp, const std::array<float, kTaps>& hDn,
-                         float nlBlend) noexcept
+                         float nlBlend, float drive) noexcept
         {
             // Upsample x2 (polyphase halfband): even phase is the centre
             // tap only, odd phase uses the odd taps.
@@ -193,8 +206,8 @@ private:
             for (int i = 1; i < kTaps; i += 2)
                 y1 += hUp[static_cast<size_t>(i)] * xAt(wpIdx, (i - 1) / 2);
 
-            uHist[static_cast<size_t>(uWp)] = nonlinearity(y0, nlBlend);
-            uHist[static_cast<size_t>((uWp + 1) & (kUHistSize - 1))] = nonlinearity(y1, nlBlend);
+            uHist[static_cast<size_t>(uWp)] = nonlinearity(y0, nlBlend, drive);
+            uHist[static_cast<size_t>((uWp + 1) & (kUHistSize - 1))] = nonlinearity(y1, nlBlend, drive);
 
             // Downsample: z[n] = sum_i hDn[i] * u[2n - i]
             float z = 0.0f;
@@ -240,7 +253,7 @@ private:
         void cancelPrime() noexcept { priming = false; }
 
         float process(float x, const std::array<float, kTaps>& hUp, const std::array<float, kTaps>& hDn,
-                      bool osRunning, float charOnBlend, float nlBlend, float dcCoeff) noexcept
+                      bool osRunning, float charOnBlend, float nlBlend, float dcCoeff, float drive, float mix) noexcept
         {
             xHist[static_cast<size_t>(xWp)] = x;
             const float delayed = xAt(xWp, kLatencySamples);
@@ -249,7 +262,7 @@ private:
             {
                 for (int budget = kPrimeChunk; budget > 0 && primeRemaining > 0; --budget, --primeRemaining)
                 {
-                    const float z = osSampleAt(primeNext++, hUp, hDn, nlBlend);
+                    const float z = osSampleAt(primeNext++, hUp, hDn, nlBlend, drive);
                     if (!primeDcInit)
                     {
                         dcState = z;
@@ -270,14 +283,18 @@ private:
             }
             if (osRunning && !priming)
             {
-                const float z = osSampleAt(xWp, hUp, hDn, nlBlend);
+                const float z = osSampleAt(xWp, hUp, hDn, nlBlend, drive);
                 // 5 Hz DC blocker on the oversampled path (the even-order
                 // terms of both nonlinearities generate DC).
                 const float dcOut = z - dcPrev + dcCoeff * dcState;
                 dcPrev = z;
                 dcState = dcOut;
-                if (charOnBlend >= 1.0f) out = dcOut;
-                else if (charOnBlend > 0.0f) out = delayed + (dcOut - delayed) * charOnBlend;
+                // The mode crossfade (charOnBlend) and the user Mix
+                // multiply: mix 0 is the delayed dry signal, mix 1 is
+                // the legacy saturated output.
+                const float effBlend = charOnBlend * mix;
+                if (effBlend >= 1.0f) out = dcOut;
+                else if (effBlend > 0.0f) out = delayed + (dcOut - delayed) * effBlend;
             }
             xWp = (xWp + 1) & (kXHistSize - 1);
             return out;
@@ -351,6 +368,7 @@ private:
     int primeSteps = 4080;
     bool osRunning = false;
     float charOnBlend = 0.0f, nlBlend = 0.0f, blendStep = 0.002f, dcCoeff = 0.9993f;
+    float drive = 1.0f, mix = 1.0f; // user Drive / Mix; 1.0 is the legacy behaviour
     std::array<float, kTaps> hUp {}, hDn {};
     std::array<Channel, 2> channels {};
 };

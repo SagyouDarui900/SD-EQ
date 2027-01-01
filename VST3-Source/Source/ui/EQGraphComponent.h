@@ -4,17 +4,22 @@
 #include "../PluginProcessor.h"
 #include "RetroLookAndFeel.h"
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <functional>
+#include <set>
+#include <vector>
 
 namespace sd::ui
 {
 class EQGraphComponent : public juce::Component
 {
 public:
-    static constexpr int kFftOrder = 12;
-    static constexpr int kFftSize  = 1 << kFftOrder; // 4096
-    static constexpr int kPts      = 110;
+    // FFT size follows the processor's fft_size parameter (2048 /
+    // 4096 / 8192); the display curve has 385 points (was 111).
+    static constexpr int kFftOrderMax = 13;
+    static constexpr int kFftSizeMax  = 1 << kFftOrderMax; // 8192
+    static constexpr int kPts         = 384;
 
     // Named graph palette constants (flat solid colours, no blur/gradients)
     static inline const juce::Colour kEqTintCol    { 0xFFFFF3E3 };
@@ -25,18 +30,132 @@ public:
     static inline const juce::Colour kPostLineCol  { 0xFFADA6A0 };
 
     explicit EQGraphComponent(SDEQProcessor& proc, const RetroLookAndFeel& look)
-        : processor(proc), lnfRef(look), palette(look.palette()), fft(kFftOrder)
+        : processor(proc), lnfRef(look), palette(look.palette()),
+          fft11(11), fft12(12), fft13(13)
     {
-        for (int i = 0; i < kFftSize; ++i)
-            window[static_cast<size_t>(i)] = 0.5f * (1.0f - std::cos(2.0f * juce::MathConstants<float>::pi * i / (kFftSize - 1))) * (4.0f / kFftSize);
-        specPreDisp.fill(-72.0f);
-        specPostDisp.fill(-72.0f);
+        specPreDisp.fill(specFloorDb);
+        specPostDisp.fill(specFloorDb);
+        specPreDisp2.fill(specFloorDb);
+        specPostDisp2.fill(specFloorDb);
+        specPeakPre.fill(specFloorDb);
+        specPeakPost.fill(specFloorDb);
     }
 
     ~EQGraphComponent() override { endDragGestures(); }
 
-    void setSelectedBand(int b) noexcept { selectedBand = std::clamp(b, 0, processor.getNumBands() - 1); }
+    void setSelectedBand(int b) noexcept
+    {
+        selectedBand = std::clamp(b, 0, processor.getNumBands() - 1);
+        multiSel.clear();
+    }
     int getSelectedBand() const noexcept { return selectedBand; }
+    // Primary selection without clearing a multi-selection (used
+    // when Shift+clicking a band button keeps the other bands).
+    void setPrimaryBandOnly(int b) noexcept
+    {
+        selectedBand = std::clamp(b, 0, processor.getNumBands() - 1);
+    }
+    // Shift+click: toggle one band in the multi-selection. Starting
+    // from a single selection, the first toggle keeps the primary
+    // band and adds the clicked one.
+    void toggleBandMultiSelect(int b) noexcept
+    {
+        b = std::clamp(b, 0, processor.getNumBands() - 1);
+        if (multiSel.empty())
+        {
+            if (b == selectedBand) return;
+            multiSel.insert(selectedBand);
+            multiSel.insert(b);
+            selectedBand = b;
+            return;
+        }
+        if (multiSel.count(b) != 0)
+        {
+            if (multiSel.size() > 1)
+            {
+                multiSel.erase(b);
+                // If the removed band was the primary selection,
+                // move the primary to one of the remaining bands
+                // (S-11); otherwise the highlight and the knobs
+                // would keep pointing at a band that is no longer
+                // in the multi-selection.
+                if (b == selectedBand && !multiSel.empty())
+                    selectedBand = *multiSel.begin();
+            }
+        }
+        else
+        {
+            multiSel.insert(b);
+            selectedBand = b;
+        }
+    }
+    std::vector<int> getSelectedBands() const
+    {
+        if (multiSel.empty()) return { selectedBand };
+        return { multiSel.begin(), multiSel.end() };
+    }
+    // Drop multi-selected bands that no longer exist (e.g. after a
+    // preset load, A/B switch or automation shrank the band count).
+    // Without this, a stale index in multiSel could move, invert or
+    // delete a band that is no longer on screen. Called from the
+    // editor's updateControlStates(), which runs on the 60 Hz timer.
+    void pruneMultiSelection() noexcept
+    {
+        const int n = processor.getNumBands();
+        for (auto it = multiSel.begin(); it != multiSel.end();)
+        {
+            if (*it >= n) it = multiSel.erase(it);
+            else ++it;
+        }
+    }
+    bool isDragging() const noexcept { return dragBand >= 0; }
+
+    // Auto-Listen: while a node is dragged, band_solo is switched on
+    // and restored on mouse-up (editor toggles this).
+    void setAutoListen(bool v) noexcept { autoListen = v; }
+    bool getAutoListen() const noexcept { return autoListen; }
+    bool getSortByFrequency() const noexcept { return sortByFrequency; }
+    // Hovered band (from the mouse position, or from the editor when
+    // the pointer is over a band button). -1 means none.
+    void setHoverBand(int b) noexcept
+    {
+        if (hoverBand != b)
+        {
+            hoverBand = b;
+            if (onHoverBandChanged) onHoverBandChanged(b);
+            repaint();
+        }
+    }
+    int getHoverBand() const noexcept { return hoverBand; }
+
+    // Analyser settings (editor-owned, not parameters).
+    // Decay: 0 = Fast (down 0.20), 1 = Med (0.08), 2 = Slow (0.03).
+    void setSpecDecay(int m) noexcept { specDecay = std::clamp(m, 0, 2); }
+    int getSpecDecay() const noexcept { return specDecay; }
+    void setSpecPeakHold(bool v) noexcept
+    {
+        // Re-enabling starts from a clean slate instead of showing
+        // the frozen peaks from the previous enable.
+        if (v && !specPeakHold)
+        {
+            specPeakPre.fill(specFloorDb);
+            specPeakPost.fill(specFloorDb);
+        }
+        specPeakHold = v;
+    }
+    bool getSpecPeakHold() const noexcept { return specPeakHold; }
+    void setSpecFloor(float db) noexcept
+    {
+        specFloorDb = std::clamp(db, -96.0f, -60.0f);
+        specPreDisp.fill(specFloorDb); specPostDisp.fill(specFloorDb);
+        specPreDisp2.fill(specFloorDb); specPostDisp2.fill(specFloorDb);
+        specPeakPre.fill(specFloorDb); specPeakPost.fill(specFloorDb);
+    }
+    float getSpecFloor() const noexcept { return specFloorDb; }
+    // Stereo overlay: draw the Side spectrum on top of the Mid one
+    // (the spec_mode parameter itself only has Mid/Side/L/R).
+    void setSpecStereoOverlay(bool v) noexcept { specStereoOverlay = v; }
+    bool getSpecStereoOverlay() const noexcept { return specStereoOverlay; }
 
     void setShowPre(bool v) noexcept { showPre = v; }
     void setFreeze(bool v) noexcept { freeze = v; }
@@ -72,7 +191,7 @@ public:
     // tilt (up to +4.5 dB/oct) and a +6 dB offset, so the comparison
     // undoes the tilt first; otherwise the peak would be biased
     // toward high frequencies by up to 9 dB across the search range.
-    // Resolution is the 111-point display curve (about 1.1 semitones).
+    // Resolution is the 385-point display curve (about 0.31 semitones).
     float findSpectrumPeakHz(float centreHz) const noexcept
     {
         const float lo = std::max(20.0f, centreHz * 0.5f);
@@ -91,23 +210,109 @@ public:
     }
 
     std::function<void(int)> onBandSelected;
+    // Graph Shift+click / right-click inside the multi-selection:
+    // same editor sync as onBandSelected, but the editor must not
+    // clear the multi-selection (the single-selection path goes
+    // through onBandSelected -> selectBand -> setSelectedBand, which
+    // clears it). Falls back to onBandSelected when unbound.
+    std::function<void(int)> onBandMultiSelected;
     std::function<void()> onParameterEdited;
+    std::function<void(int)> onHoverBandChanged;
+    std::function<void()> onSortToggleRequested;
 
     void updateSpectrum(bool isSilent)
     {
         if (freeze) return;
+        // The processor rings hold 8192 samples (oldest first) for
+        // the selected display mode; FFT the newest getFftSize()
+        // samples of that window.
+        const int fftSize = processor.getFftSize();
+        const int mode = processor.getSpecMode();
+        processor.copySpectrumRingsForMode(mode, preRing8k, postRing8k);
+        if (specStereoOverlay)
+            processor.copySpectrumRingsForMode(1, preRing8k2, postRing8k2);
+        const float floorDb = specFloorDb;
         if (isSilent)
         {
             for (int i = 0; i <= kPts; ++i)
             {
-                specPreDisp[static_cast<size_t>(i)]  = std::max(-72.0f, specPreDisp[static_cast<size_t>(i)] - 1.5f);
-                specPostDisp[static_cast<size_t>(i)] = std::max(-72.0f, specPostDisp[static_cast<size_t>(i)] - 1.5f);
+                auto& a = specPreDisp[static_cast<size_t>(i)];
+                auto& b = specPostDisp[static_cast<size_t>(i)];
+                a = std::max(floorDb, a - 1.5f);
+                b = std::max(floorDb, b - 1.5f);
+                if (specStereoOverlay)
+                {
+                    auto& a2 = specPreDisp2[static_cast<size_t>(i)];
+                    auto& b2 = specPostDisp2[static_cast<size_t>(i)];
+                    a2 = std::max(floorDb, a2 - 1.5f);
+                    b2 = std::max(floorDb, b2 - 1.5f);
+                }
+                if (specPeakHold)
+                {
+                    // Peaks decay at the same 0.1 dB/update as in the
+                    // sounding branch; without this they freeze at
+                    // the last value while silent.
+                    auto& pkPre = specPeakPre[static_cast<size_t>(i)];
+                    auto& pkPost = specPeakPost[static_cast<size_t>(i)];
+                    pkPre = std::max(floorDb, pkPre - 0.1f);
+                    pkPost = std::max(floorDb, pkPost - 0.1f);
+                }
             }
             return;
         }
-        processor.copySpectrumRings(preRing, postRing);
-        computeCurve(preRing, specPreDisp);
-        computeCurve(postRing, specPostDisp);
+        computeCurve(preRing8k.data() + (kFftSizeMax - fftSize), fftSize, specPreDisp);
+        computeCurve(postRing8k.data() + (kFftSizeMax - fftSize), fftSize, specPostDisp);
+        if (specStereoOverlay)
+        {
+            computeCurve(preRing8k2.data() + (kFftSizeMax - fftSize), fftSize, specPreDisp2);
+            computeCurve(postRing8k2.data() + (kFftSizeMax - fftSize), fftSize, specPostDisp2);
+        }
+        if (specPeakHold)
+        {
+            // Peak envelope: rises instantly, falls 0.1 dB per
+            // update (~6 dB/s at 60 Hz) once the spectrum drops.
+            for (int i = 0; i <= kPts; ++i)
+            {
+                auto& pkPre = specPeakPre[static_cast<size_t>(i)];
+                auto& pkPost = specPeakPost[static_cast<size_t>(i)];
+                pkPre = std::max(specPreDisp[static_cast<size_t>(i)], pkPre - 0.1f);
+                pkPost = std::max(specPostDisp[static_cast<size_t>(i)], pkPost - 0.1f);
+            }
+        }
+    }
+
+    // Bulk operations on the current selection (single band when no
+    // multi-selection is active). Called from the band context menu
+    // and from the editor's keyboard handling.
+    void invertSelectedBands()
+    {
+        for (int b : getSelectedBands())
+        {
+            const auto bp = processor.getBandParamsSnapshot(b);
+            if (static_cast<int>(bp.type) > 2) continue; // HPF/LPF/etc. have no gain
+            setBandParam(b, "gain", std::clamp(-bp.gainDb, -18.0f, 18.0f));
+        }
+        if (onParameterEdited) onParameterEdited();
+    }
+
+    void deleteSelectedBands()
+    {
+        auto sel = getSelectedBands();
+        std::sort(sel.begin(), sel.end(), std::greater<int>());
+        for (int b : sel)
+            processor.removeBand(b);
+        multiSel.clear();
+        selectedBand = std::clamp(selectedBand, 0, processor.getNumBands() - 1);
+        processor.setSelectedBandForSolo(selectedBand);
+        if (onBandSelected) onBandSelected(selectedBand);
+        if (onParameterEdited) onParameterEdited();
+    }
+
+    void setSelectedBandsActive(bool active)
+    {
+        for (int b : getSelectedBands())
+            setBandParam(b, "active", active ? 1.0f : 0.0f);
+        if (onParameterEdited) onParameterEdited();
     }
 
     void resized() override { bgCacheValid = false; }
@@ -128,13 +333,28 @@ public:
         if (bgCache.isValid())
             g.drawImage(bgCache, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
 
+        // Spectrum display maps [specFloorDb .. 0 dB] onto the graph height.
+        const float floorDb = specFloorDb;
+        auto specY = [&](float db)
+        {
+            return std::clamp(gBot - gh * std::clamp((db - floorDb) / (-floorDb), 0.0f, 1.0f), gy, gBot);
+        };
+
         // 1. Evaluate EQ Curve (precompute EvalCoeffs per band & tan(pi*f/sr) per point)
         const float scaleMul = processor.getScaleMul();
         const bool bypassed = processor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
         const int numBands = processor.getNumBands();
         const double sr = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
+        // A sample-rate change moves the FFT bin frequencies as
+        // well, so rebuild both tables here (M-7). Rebuilding
+        // only the frequency tables would advance cachedSr and
+        // hide the change from computeCurve, leaving binIdx /
+        // binFrac on the old sample rate.
         if (sr != cachedSr)
+        {
             rebuildFreqTables(sr);
+            rebuildFftTables(sr, processor.getFftSize());
+        }
         bool hasMS = false;
         std::array<sd::dsp::BandParams, SDEQProcessor::kNumBands> bps;
         std::array<sd::dsp::SVFBand::EvalCoeffs, SDEQProcessor::kNumBands> evalCoeffs {};
@@ -199,8 +419,8 @@ public:
         for (int pt = 0; pt <= kPts; ++pt)
         {
             const float px = gx + gw * (static_cast<float>(pt) / kPts);
-            const float yPost = std::clamp(gBot - gh * std::clamp((specPostDisp[static_cast<size_t>(pt)] + 72.0f) / 72.0f, 0.0f, 1.0f), gy, gBot);
-            const float yPre  = std::clamp(gBot - gh * std::clamp((specPreDisp[static_cast<size_t>(pt)] + 72.0f) / 72.0f, 0.0f, 1.0f), gy, gBot);
+            const float yPost = specY(specPostDisp[static_cast<size_t>(pt)]);
+            const float yPre  = specY(specPreDisp[static_cast<size_t>(pt)]);
             postFill.lineTo(px, yPost);
             if (pt == 0) { preLine.startNewSubPath(px, yPre); postLine.startNewSubPath(px, yPost); }
             else         { preLine.lineTo(px, yPre); postLine.lineTo(px, yPost); }
@@ -217,10 +437,10 @@ public:
             {
                 const float x0 = gx + gw * (static_cast<float>(pt) / kPts);
                 const float x1 = gx + gw * (static_cast<float>(pt + 1) / kPts);
-                const float yPre0  = std::clamp(gBot - gh * std::clamp((specPreDisp[static_cast<size_t>(pt)] + 72.0f) / 72.0f, 0.0f, 1.0f), gy, gBot);
-                const float yPre1  = std::clamp(gBot - gh * std::clamp((specPreDisp[static_cast<size_t>(pt + 1)] + 72.0f) / 72.0f, 0.0f, 1.0f), gy, gBot);
-                const float yPost0 = std::clamp(gBot - gh * std::clamp((specPostDisp[static_cast<size_t>(pt)] + 72.0f) / 72.0f, 0.0f, 1.0f), gy, gBot);
-                const float yPost1 = std::clamp(gBot - gh * std::clamp((specPostDisp[static_cast<size_t>(pt + 1)] + 72.0f) / 72.0f, 0.0f, 1.0f), gy, gBot);
+                const float yPre0  = specY(specPreDisp[static_cast<size_t>(pt)]);
+                const float yPre1  = specY(specPreDisp[static_cast<size_t>(pt + 1)]);
+                const float yPost0 = specY(specPostDisp[static_cast<size_t>(pt)]);
+                const float yPost1 = specY(specPostDisp[static_cast<size_t>(pt + 1)]);
                 const float yHi0 = std::min(yPre0, yPost0), yHi1 = std::min(yPre1, yPost1);
 
                 if (yPre0 < yPost0 - 0.3f || yPre1 < yPost1 - 0.3f)
@@ -252,6 +472,40 @@ public:
         }
         g.setColour(kPostLineCol);
         g.strokePath(postLine, decorStroke(strokeWidth(kLineSub, sc)));
+
+        // Stereo overlay (Mid + Side): the Side spectrum is drawn
+        // over the Mid one with the same colours at 70% alpha, so a
+        // wide Mid/Side difference reads as a double line.
+        if (specStereoOverlay)
+        {
+            juce::Path preSide, postSide;
+            for (int pt = 0; pt <= kPts; ++pt)
+            {
+                const float px = gx + gw * (static_cast<float>(pt) / kPts);
+                if (pt == 0) { preSide.startNewSubPath(px, specY(specPreDisp2[static_cast<size_t>(pt)])); postSide.startNewSubPath(px, specY(specPostDisp2[static_cast<size_t>(pt)])); }
+                else         { preSide.lineTo(px, specY(specPreDisp2[static_cast<size_t>(pt)])); postSide.lineTo(px, specY(specPostDisp2[static_cast<size_t>(pt)])); }
+            }
+            g.setColour(kPreLineCol.withAlpha(0.7f));
+            g.strokePath(preSide, decorStroke(strokeWidth(kLineSub, sc)));
+            g.setColour(kPostLineCol.withAlpha(0.7f));
+            g.strokePath(postSide, decorStroke(strokeWidth(kLineSub, sc)));
+        }
+
+        // Peak Hold: the slow-falling peak envelope of each spectrum.
+        if (specPeakHold)
+        {
+            juce::Path peakPre, peakPost;
+            for (int pt = 0; pt <= kPts; ++pt)
+            {
+                const float px = gx + gw * (static_cast<float>(pt) / kPts);
+                if (pt == 0) { peakPre.startNewSubPath(px, specY(specPeakPre[static_cast<size_t>(pt)])); peakPost.startNewSubPath(px, specY(specPeakPost[static_cast<size_t>(pt)])); }
+                else         { peakPre.lineTo(px, specY(specPeakPre[static_cast<size_t>(pt)])); peakPost.lineTo(px, specY(specPeakPost[static_cast<size_t>(pt)])); }
+            }
+            g.setColour(palette.textMain);
+            g.strokePath(peakPre, decorStroke(strokeWidth(kLineSub, sc)));
+            g.setColour(palette.mainAccent);
+            g.strokePath(peakPost, decorStroke(strokeWidth(kLineSub, sc)));
+        }
 
         auto strokeArr = [&](const std::array<float, kPts + 1>& arr, juce::Colour col, float w)
         {
@@ -362,12 +616,60 @@ public:
 
             if (bp.active && ty <= 2)
             {
+                // Full dynamic range (static gain -> static + dyn
+                // range) as a faint bar, with the live GR as a solid
+                // bar on top of it, so the headroom reads at a glance.
+                const float dynRange = bp.dynRangeDb;
+                if (std::abs(dynRange) > 0.05f)
+                {
+                    // The live GR bar uses the scaled range
+                    // (getBandLiveDynGainDb is dynRange * scaleMul),
+                    // so the faint bar must scale dynRange too (O-1);
+                    // otherwise the two bars disagree unless Gain
+                    // Scale is 100%.
+                    const float nyRange = std::clamp(dbToY(bp.gainDb * scaleMul + dynRange * scaleMul, gy, gh), gy + 2.0f * sc, gBot - 2.0f * sc);
+                    g.setColour(palette.subDecor.withAlpha(0.45f));
+                    g.fillRect(nx - 3.0f * sc, std::min(ny, nyRange), 6.0f * sc, std::abs(nyRange - ny));
+                }
                 const float dl = processor.getBandLiveDynGainDb(b);
                 if (std::abs(dl) > 0.05f)
                 {
                     const float nyDyn = std::clamp(dbToY(bp.gainDb * scaleMul + dl, gy, gh), gy + 2.0f * sc, gBot - 2.0f * sc);
                     g.setColour(palette.textMain);
-                    g.fillRect(nx - 2.0f * sc, std::min(ny, nyDyn), 4.0f * sc, std::abs(nyDyn - ny));
+                    g.fillRect(nx - 3.0f * sc, std::min(ny, nyDyn), 6.0f * sc, std::abs(nyDyn - ny));
+                }
+            }
+            if (bp.active && (ty == 3 || ty == 4))
+            {
+                // Dynamic Cut: the cutoff frequency moves by
+                // liveDynCutOctaves; the full dyn_cut depth is the
+                // faint range, the live excursion is the solid line.
+                const float cutOct = processor.getBandLiveDynCutOctaves(b);
+                const float cutMax = [&]
+                {
+                    const auto* raw = processor.apvts.getRawParameterValue("b" + juce::String(b + 1) + "_dyn_cut");
+                    return raw != nullptr ? raw->load(std::memory_order_relaxed) : 0.0f;
+                }();
+                // Deepest reach (signed): the engine moves the cutoff
+                // by s * curDynMod / 12 * dyn_cut octaves, with
+                // |curDynMod| <= |dynRangeDb| * scaleMul (Gain Scale
+                // scales the Dyn Range) and s = -1 for HPF, +1 for
+                // LPF. Negative Dyn Range (the usual case) therefore
+                // points right for HPF (fc up) and left for LPF
+                // (fc down), matching the live line.
+                const float cutMaxOct = ((ty == 3) ? -1.0f : 1.0f)
+                    * bp.dynRangeDb * scaleMul * cutMax / 12.0f;
+                if (std::abs(cutMaxOct) > 0.01f)
+                {
+                    const float xMax = freqToX(bp.freqHz * std::pow(2.0f, cutMaxOct), gx, gw);
+                    g.setColour(palette.subDecor.withAlpha(0.45f));
+                    g.drawLine(nx, ly0, xMax, ly0, strokeWidth(kLineSub, sc));
+                }
+                if (std::abs(cutOct) > 0.01f)
+                {
+                    const float xLive = freqToX(bp.freqHz * std::pow(2.0f, cutOct), gx, gw);
+                    g.setColour(palette.textMain);
+                    g.drawLine(nx, ly0, xLive, ly0, strokeWidth(kLineMid, sc));
                 }
             }
 
@@ -376,6 +678,18 @@ public:
             // The multi-hexagon drawing itself is unchanged.
             const float rad = (isSel ? 8.5f : 6.0f) * sc;
             if (isSel) { g.setColour(palette.subDecor); drawHexagon(g, nx, ny, rad + 2.6f * sc, false, strokeWidth(kLineMid, sc)); }
+            else if (multiSel.count(b) != 0)
+            {
+                // Multi-selected but not the primary band: accent ring.
+                g.setColour(palette.mainAccent);
+                drawHexagon(g, nx, ny, rad + 2.6f * sc, false, strokeWidth(kLineMid, sc));
+            }
+            else if (b == hoverBand)
+            {
+                // Hovered (from the graph or a band button): thin ring.
+                g.setColour(palette.textMain);
+                drawHexagon(g, nx, ny, rad + 2.6f * sc, false, strokeWidth(kLineSub, sc));
+            }
             g.setColour(bp.active ? (isSel ? palette.textMain : palette.mainAccent) : palette.borderLine);
             drawHexagon(g, nx, ny, rad, true);
             g.setColour(palette.baseBg);
@@ -410,9 +724,17 @@ public:
             static const char* notes[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
             const int oct = static_cast<int>(std::floor(semi / 12.0f)) - 1;
             const int n = ((semi % 12) + 12) % 12;
-            const juce::String txt = (hf >= 1000.0f ? juce::String(hf * 0.001f, 2) + " kHz" : juce::String(std::round(hf), 0) + " Hz")
+            juce::String txt = (hf >= 1000.0f ? juce::String(hf * 0.001f, 2) + " kHz" : juce::String(std::round(hf), 0) + " Hz")
                                    + " (" + notes[n] + juce::String(oct) + ") "
                                    + (hdb >= 0 ? "+" : "") + juce::String(hdb, 1) + " dB";
+            if (hoverBand >= 0)
+            {
+                // Effective gain (Gain Scale applied) of the hovered band.
+                const auto hbp = processor.getBandParamsSnapshot(hoverBand);
+                const float effDb = hbp.gainDb * processor.getScaleMul();
+                txt += "  B" + juce::String(hoverBand + 1) + " eff "
+                     + (effDb >= 0 ? "+" : "") + juce::String(effDb, 1) + " dB";
+            }
             g.setColour(palette.textMain);
             // E3 (priority 5) + D4: the hover rectangle scales with sc
             // and follows the measured text width; the former fixed
@@ -429,11 +751,24 @@ public:
     void mouseMove(const juce::MouseEvent& e) override
     {
         hoverPos = e.position;
+        const auto inner = innerBounds();
+        const int hit = findNearestBand(e.position, inner.getX(), inner.getY(),
+                                        inner.getWidth(), inner.getHeight(), hitRadius());
+        if (hit != hoverBand)
+        {
+            hoverBand = hit;
+            if (onHoverBandChanged) onHoverBandChanged(hit);
+        }
         repaintHoverRegion();
     }
     void mouseExit(const juce::MouseEvent&) override
     {
         hoverPos = { -1.0f, -1.0f };
+        if (hoverBand != -1)
+        {
+            hoverBand = -1;
+            if (onHoverBandChanged) onHoverBandChanged(-1);
+        }
         repaintHoverRegion();
     }
 
@@ -445,13 +780,49 @@ public:
 
         if (e.mods.isPopupMenu() && hit >= 0)
         {
-            selectBand(hit);
+            // Right-clicking a band inside the multi-selection keeps
+            // the selection, so the context menu's bulk actions apply
+            // to all of it; otherwise it becomes the single selection.
+            if (multiSel.count(hit) == 0)
+            {
+                selectBand(hit);
+            }
+            else
+            {
+                selectedBand = hit;
+                processor.setSelectedBandForSolo(hit);
+                notifyBandMultiSelected(hit);
+            }
             showBandContextMenu(hit, e.getScreenPosition());
             return;
         }
         if (hit >= 0)
         {
-            selectBand(hit);
+            // Shift+click toggles the band in the multi-selection
+            // instead of replacing the selection.
+            if (e.mods.isShiftDown())
+            {
+                toggleBandMultiSelect(hit);
+                processor.setSelectedBandForSolo(selectedBand);
+                notifyBandMultiSelected(selectedBand);
+                repaint();
+                return;
+            }
+            // If the hit band is already part of the
+            // multi-selection, keep the selection and only sync the
+            // primary band, so the drag moves every selected band
+            // (M-6). Otherwise fall back to the single selection
+            // as before.
+            if (multiSel.count(hit) != 0)
+            {
+                setPrimaryBandOnly(hit);
+                processor.setSelectedBandForSolo(hit);
+                notifyBandMultiSelected(hit);
+            }
+            else
+            {
+                selectBand(hit);
+            }
             if (e.mods.isAltDown())
             {
                 toggleBandBool(hit, "active");
@@ -465,12 +836,30 @@ public:
             if (!processor.getBandParamsSnapshot(hit).active)
                 setBandParam(hit, "active", 1.0f);
             dragBand = hit;
+            dragBands = getSelectedBands();
+            if (std::find(dragBands.begin(), dragBands.end(), hit) == dragBands.end())
+                dragBands = { hit };
             dragStartPos = e.position;
-            const auto bp = processor.getBandParamsSnapshot(hit);
-            dragStartFreq = bp.freqHz;
-            dragStartGain = bp.gainDb;
-            dragStartQNorm = std::log(std::max(0.2f, bp.q) / 0.2f) / std::log(60.0f);
-            beginDragGestures(hit, static_cast<int>(bp.type) >= 3);
+            for (int db : dragBands)
+            {
+                const auto bp = processor.getBandParamsSnapshot(db);
+                dragStartFreq[static_cast<size_t>(db)] = bp.freqHz;
+                dragStartGain[static_cast<size_t>(db)] = bp.gainDb;
+                dragStartQNorm[static_cast<size_t>(db)] = std::log(std::max(0.2f, bp.q) / 0.2f) / std::log(60.0f);
+            }
+            // Auto-Listen: solo the dragged band while dragging,
+            // restore the previous solo state on mouse-up.
+            autoListenPrevSolo = processor.apvts.getRawParameterValue("band_solo")->load() > 0.5f;
+            if (autoListen && !autoListenPrevSolo)
+            {
+                autoListenEngaged = true;
+                setBandSoloWithoutUndo(true);
+            }
+            else
+            {
+                autoListenEngaged = false;
+            }
+            beginDragGestures(dragBands);
         }
         else if (e.getNumberOfClicks() >= 2)
         {
@@ -514,7 +903,13 @@ public:
                     if (p != nullptr) p->beginChangeGesture();
                 if (pFreq != nullptr) pFreq->setValueNotifyingHost(pFreq->convertTo0to1(nf));
                 if (pGain != nullptr) pGain->setValueNotifyingHost(pGain->convertTo0to1(ng));
-                if (pType != nullptr) pType->setValueNotifyingHost(pType->convertTo0to1(0.0f));
+                // Smart type: near the low end a new band becomes an
+                // HPF, near the high end an LPF, otherwise a Bell.
+                // Spectrum Grab (Alt) always starts as a Bell. The
+                // old "always Bell" behaviour stays for the middle.
+                const int smartType = e.mods.isAltDown() ? 0
+                                    : (nf < 120.0f ? 3 : (nf > 12000.0f ? 4 : 0));
+                if (pType != nullptr) pType->setValueNotifyingHost(pType->convertTo0to1(static_cast<float>(smartType)));
                 if (pAct  != nullptr) pAct->setValueNotifyingHost(pAct->convertTo0to1(1.0f));
                 for (auto* p : { pFreq, pGain, pType, pAct })
                     if (p != nullptr) p->endChangeGesture();
@@ -531,23 +926,28 @@ public:
         const float fine = e.mods.isShiftDown() ? (1.0f / 7.5f) : 1.0f;
         const float dx = e.position.x - dragStartPos.x;
         const float dy = dragStartPos.y - e.position.y;
+        const float scaleMul = std::max(0.01f, processor.getScaleMul());
 
-        const float n0 = std::log(std::max(20.0f, dragStartFreq) / 20.0f) / std::log(1000.0f);
-        const float nNew = std::clamp(n0 + (dx / gw) * fine, 0.0f, 1.0f);
-        setBandParamNoGesture(dragBand, "freq", 20.0f * std::exp(std::log(1000.0f) * nNew));
+        // Every selected band moves by the same delta from its own
+        // drag-start value, so relative offsets are preserved.
+        for (int db : dragBands)
+        {
+            const float n0 = std::log(std::max(20.0f, dragStartFreq[static_cast<size_t>(db)]) / 20.0f) / std::log(1000.0f);
+            const float nNew = std::clamp(n0 + (dx / gw) * fine, 0.0f, 1.0f);
+            setBandParamNoGesture(db, "freq", 20.0f * std::exp(std::log(1000.0f) * nNew));
 
-        const int ty = static_cast<int>(processor.getBandParamsSnapshot(dragBand).type);
-        if (ty >= 3)
-        {
-            const float nq = std::clamp(dragStartQNorm + (dy / 150.0f) * fine, 0.0f, 1.0f);
-            setBandParamNoGesture(dragBand, "q", 0.2f * std::exp(std::log(60.0f) * nq));
-        }
-        else
-        {
-            // Node y is the scaled gain, so divide the drag delta by the
-            // scale to keep the node under the cursor.
-            const float scaleMul = std::max(0.01f, processor.getScaleMul());
-            setBandParamNoGesture(dragBand, "gain", std::clamp(dragStartGain + (dy / gh) * (2.0f * displayRangeDb) * fine / scaleMul, -18.0f, 18.0f));
+            const int ty = static_cast<int>(processor.getBandParamsSnapshot(db).type);
+            if (ty >= 3)
+            {
+                const float nq = std::clamp(dragStartQNorm[static_cast<size_t>(db)] + (dy / 150.0f) * fine, 0.0f, 1.0f);
+                setBandParamNoGesture(db, "q", 0.2f * std::exp(std::log(60.0f) * nq));
+            }
+            else
+            {
+                // Node y is the scaled gain, so divide the drag delta by the
+                // scale to keep the node under the cursor.
+                setBandParamNoGesture(db, "gain", std::clamp(dragStartGain[static_cast<size_t>(db)] + (dy / gh) * (2.0f * displayRangeDb) * fine / scaleMul, -18.0f, 18.0f));
+            }
         }
         if (onParameterEdited) onParameterEdited();
     }
@@ -556,6 +956,12 @@ public:
     {
         endDragGestures();
         dragBand = -1;
+        dragBands.clear();
+        if (autoListenEngaged)
+        {
+            autoListenEngaged = false;
+            setBandSoloWithoutUndo(autoListenPrevSolo);
+        }
     }
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
@@ -593,33 +999,65 @@ private:
         return gy + gh * (0.5f - std::clamp(db, -displayRangeDb, displayRangeDb) / (2.0f * displayRangeDb));
     }
 
-    void selectBand(int b)
+    void notifyBandMultiSelected(int b)
     {
-        selectedBand = b;
-        processor.setSelectedBandForSolo(b);
-        if (onBandSelected) onBandSelected(b);
+        if (onBandMultiSelected) onBandMultiSelected(b);
+        else if (onBandSelected) onBandSelected(b);
     }
 
-    void beginDragGestures(int b, bool editQ)
+    void selectBand(int b)
+    {
+        setSelectedBand(b);
+        processor.setSelectedBandForSolo(selectedBand);
+        if (onBandSelected) onBandSelected(selectedBand);
+    }
+
+    // Open one drag gesture per band for exactly the parameters the
+    // drag writes: freq plus q for HPF/LPF (vertical drag edits Q)
+    // and freq plus gain for the other types. Opening the gesture
+    // from the hit band's type alone left the other bands' writes
+    // outside any gesture, so each mouse move became its own undo
+    // transaction for them.
+    void beginDragGestures(const std::vector<int>& bands)
     {
         endDragGestures();
-        const auto prefix = "b" + juce::String(b + 1) + "_";
-        if (auto* p = processor.apvts.getParameter(prefix + "freq"))
+        for (int b : bands)
         {
-            p->beginChangeGesture();
-            dragFreqParam = p;
-        }
-        if (auto* p = processor.apvts.getParameter(prefix + (editQ ? "q" : "gain")))
-        {
-            p->beginChangeGesture();
-            dragYParam = p;
+            const auto prefix = "b" + juce::String(b + 1) + "_";
+            const bool editQ = static_cast<int>(processor.getBandParamsSnapshot(b).type) >= 3;
+            if (auto* p = processor.apvts.getParameter(prefix + "freq"))
+            {
+                p->beginChangeGesture();
+                dragParams.push_back(p);
+            }
+            if (auto* p = processor.apvts.getParameter(prefix + (editQ ? "q" : "gain")))
+            {
+                p->beginChangeGesture();
+                dragParams.push_back(p);
+            }
         }
     }
 
     void endDragGestures()
     {
-        if (dragFreqParam != nullptr) { dragFreqParam->endChangeGesture(); dragFreqParam = nullptr; }
-        if (dragYParam != nullptr) { dragYParam->endChangeGesture(); dragYParam = nullptr; }
+        for (auto* p : dragParams)
+            if (p != nullptr) p->endChangeGesture();
+        dragParams.clear();
+    }
+
+    // Auto-Listen solo switch that stays out of the Undo history.
+    // The audio path reads band_solo from the parameter's raw atomic,
+    // and writing that atomic directly never marks the APVTS value
+    // tree dirty, so the timer-driven flush (which is what records
+    // undo steps in JUCE 8) never sees the change. The solo state is
+    // transient by design and is not saved in presets or host state.
+    // Note: setValueNotifyingHost alone would not avoid the undo
+    // entry (gestures only bracket host automation, not undo), and
+    // JUCE 8 has no setValueWithoutUndo.
+    void setBandSoloWithoutUndo(bool solo) noexcept
+    {
+        if (auto* raw = processor.apvts.getRawParameterValue("band_solo"))
+            raw->store(solo ? 1.0f : 0.0f, std::memory_order_relaxed);
     }
 
     void setBandParamNoGesture(int b, const juce::String& suffix, float rawVal)
@@ -692,6 +1130,52 @@ private:
         m.addItem(30, "Band Active", true, bp.active);
         m.addItem(31, "Reset Band");
 
+        // Dynamic EQ (new per-band parameters): value lists with the
+        // current value ticked. There is no room for extra knobs on
+        // the 860x515 layout, so these live in the menu.
+        auto rawBand = [this, b](const char* suffix)
+        {
+            if (auto* raw = processor.apvts.getRawParameterValue("b" + juce::String(b + 1) + suffix))
+                return raw->load(std::memory_order_relaxed);
+            return 0.0f;
+        };
+        juce::PopupMenu dyn;
+        {
+            juce::PopupMenu knee;
+            const float curKnee = rawBand("_dyn_knee");
+            static const float kneeVals[4] = { 0.0f, 3.0f, 6.0f, 12.0f };
+            for (int i = 0; i < 4; ++i)
+                knee.addItem(100 + i, juce::String(kneeVals[i], 0) + " dB", true, std::abs(curKnee - kneeVals[i]) < 0.05f);
+            dyn.addSubMenu("Dyn Knee", knee);
+            juce::PopupMenu ratio;
+            const float curRatio = rawBand("_dyn_ratio");
+            static const float ratioVals[5] = { 1.0f, 2.0f, 4.0f, 8.0f, 20.0f };
+            for (int i = 0; i < 5; ++i)
+                ratio.addItem(110 + i, juce::String(ratioVals[i], 0) + ":1", true, std::abs(curRatio - ratioVals[i]) < 0.05f);
+            dyn.addSubMenu("Dyn Ratio", ratio);
+            dyn.addItem(120, "Dyn RMS Detect", true, rawBand("_dyn_rms") > 0.5f);
+            juce::PopupMenu cut;
+            const float curCut = rawBand("_dyn_cut");
+            static const float cutVals[5] = { 0.0f, 0.5f, 1.0f, 2.0f, 4.0f };
+            for (int i = 0; i < 5; ++i)
+                cut.addItem(130 + i, juce::String(cutVals[i], 1) + " oct", true, std::abs(curCut - cutVals[i]) < 0.01f);
+            dyn.addSubMenu("Dyn Cut Depth", cut);
+        }
+        m.addSubMenu("Dynamic EQ", dyn);
+        m.addSeparator();
+        const auto sel = getSelectedBands();
+        const bool anyActive = [&]
+        {
+            for (int sb : sel)
+                if (processor.getBandParamsSnapshot(sb).active) return true;
+            return false;
+        }();
+        m.addItem(140, sel.size() > 1 ? "Invert Selected Bands" : "Invert Band");
+        m.addItem(141, sel.size() > 1 ? "Delete Selected Bands" : "Delete Band");
+        m.addItem(142, anyActive ? "Bypass Selected Bands" : "Activate Selected Bands");
+        m.addSeparator();
+        m.addItem(150, "Sort Band Buttons by Frequency", true, sortByFrequency);
+
         m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
                         [this, b](int res)
         {
@@ -700,6 +1184,26 @@ private:
             else if (res >= 20 && res <= 25) setBandParam(b, "slope", static_cast<float>(res - 20));
             else if (res == 30) toggleBandBool(b, "active");
             else if (res == 31) processor.resetBand(b);
+            else if (res >= 100 && res <= 103) { static const float v[4] = { 0.0f, 3.0f, 6.0f, 12.0f }; setBandParam(b, "dyn_knee", v[res - 100]); }
+            else if (res >= 110 && res <= 114) { static const float v[5] = { 1.0f, 2.0f, 4.0f, 8.0f, 20.0f }; setBandParam(b, "dyn_ratio", v[res - 110]); }
+            else if (res == 120) toggleBandBool(b, "dyn_rms");
+            else if (res >= 130 && res <= 134) { static const float v[5] = { 0.0f, 0.5f, 1.0f, 2.0f, 4.0f }; setBandParam(b, "dyn_cut", v[res - 130]); }
+            else if (res == 140) { invertSelectedBands(); return; }
+            else if (res == 141) { deleteSelectedBands(); return; }
+            else if (res == 142)
+            {
+                bool anyOn = false;
+                for (int sb : getSelectedBands())
+                    if (processor.getBandParamsSnapshot(sb).active) { anyOn = true; break; }
+                setSelectedBandsActive(!anyOn);
+                return;
+            }
+            else if (res == 150)
+            {
+                sortByFrequency = !sortByFrequency;
+                if (onSortToggleRequested) onSortToggleRequested();
+                return;
+            }
             if (onParameterEdited) onParameterEdited();
         });
     }
@@ -707,18 +1211,28 @@ private:
     void rebuildFreqTables(double sr) noexcept
     {
         cachedSr = sr;
-        const float binHz = static_cast<float>(sr > 0.0 ? sr : 48000.0) / kFftSize;
         for (int pt = 0; pt <= kPts; ++pt)
         {
             const float tn = static_cast<float>(pt) / kPts;
             const float fEv = 20.0f * std::exp(std::log(1000.0f) * tn);
             wEvalTan[static_cast<size_t>(pt)] = std::tan(
                 3.14159265359f * std::min(fEv, static_cast<float>(sr * 0.45)) / static_cast<float>(sr));
-            const float bf = std::clamp(fEv / binHz, 1.0f, static_cast<float>(kFftSize / 2 - 2));
+            log2FreqRatio[static_cast<size_t>(pt)] = std::log2(fEv / 1000.0f);
+        }
+    }
+
+    void rebuildFftTables(double sr, int fftSize) noexcept
+    {
+        cachedFftSize = fftSize;
+        const float binHz = static_cast<float>(sr > 0.0 ? sr : 48000.0) / static_cast<float>(fftSize);
+        for (int pt = 0; pt <= kPts; ++pt)
+        {
+            const float tn = static_cast<float>(pt) / kPts;
+            const float fEv = 20.0f * std::exp(std::log(1000.0f) * tn);
+            const float bf = std::clamp(fEv / binHz, 1.0f, static_cast<float>(fftSize / 2 - 2));
             const int b0 = static_cast<int>(bf);
             binIdx[static_cast<size_t>(pt)] = b0;
             binFrac[static_cast<size_t>(pt)] = bf - static_cast<float>(b0);
-            log2FreqRatio[static_cast<size_t>(pt)] = std::log2(fEv / 1000.0f);
         }
     }
 
@@ -811,19 +1325,33 @@ private:
         bgCacheValid = true;
     }
 
-    void computeCurve(const std::array<float, kFftSize>& ring, std::array<float, kPts + 1>& disp)
+    void computeCurve(const float* ring, int fftSize, std::array<float, kPts + 1>& disp)
     {
         const double sr = processor.getSampleRate() > 0 ? processor.getSampleRate() : 48000.0;
-        if (sr != cachedSr)
+        // A sample-rate change moves the FFT bin frequencies as well,
+        // so the bin tables must be rebuilt too, not only when the
+        // FFT size changes (rebuildFreqTables only refreshes the
+        // curve-evaluation tables).
+        const bool srChanged = (sr != cachedSr);
+        if (srChanged)
             rebuildFreqTables(sr);
+        if (srChanged || fftSize != cachedFftSize)
+            rebuildFftTables(sr, fftSize);
 
-        for (int i = 0; i < kFftSize; ++i)
+        juce::dsp::FFT& fft = fftSize <= 2048 ? fft11 : fftSize >= 8192 ? fft13 : fft12;
+        for (int i = 0; i < fftSize; ++i)
         {
-            fftData[static_cast<size_t>(i * 2)]     = ring[static_cast<size_t>(i)] * window[static_cast<size_t>(i)];
+            // Hann window with the same 4/N energy normalisation as before.
+            const float w = 0.5f * (1.0f - std::cos(2.0f * juce::MathConstants<float>::pi * i / (fftSize - 1))) * (4.0f / fftSize);
+            fftData[static_cast<size_t>(i * 2)]     = ring[i] * w;
             fftData[static_cast<size_t>(i * 2 + 1)] = 0.0f;
         }
         fft.performRealOnlyForwardTransform(fftData.data(), true);
         const float tiltSlope = (tiltMode == 1) ? 4.5f : (tiltMode == 2) ? 3.0f : 0.0f;
+        const float floorDb = specFloorDb;
+        // Silence threshold 12 dB below the display floor, so the
+        // log10 below stays finite and the clamp to the floor dominates.
+        const float magFloor = std::pow(10.0f, (floorDb - 12.0f) / 20.0f);
         std::array<float, kPts + 1> tmp {};
         for (int i = 0; i <= kPts; ++i)
         {
@@ -833,41 +1361,54 @@ private:
             const float m0 = std::hypot(fftData[static_cast<size_t>(b0 * 2)], fftData[static_cast<size_t>(b0 * 2 + 1)]);
             const float m1 = std::hypot(fftData[static_cast<size_t>((b0 + 1) * 2)], fftData[static_cast<size_t>((b0 + 1) * 2 + 1)]);
             const float mag = m0 + (m1 - m0) * fr;
-            if (mag < 0.0000056f) tmp[idx] = -72.0f;
+            if (mag < magFloor) tmp[idx] = floorDb;
             else
             {
                 const float tiltDb = tiltSlope * log2FreqRatio[idx];
-                tmp[idx] = std::clamp(20.0f * std::log10(mag) + tiltDb + 6.0f, -72.0f, 0.0f);
+                tmp[idx] = std::clamp(20.0f * std::log10(mag) + tiltDb + 6.0f, floorDb, 0.0f);
             }
         }
+        // Decay speed is the analyser Decay setting (rise is unchanged).
+        const float down = specDecay == 2 ? 0.03f : specDecay == 1 ? 0.08f : 0.20f;
         for (int i = 0; i <= kPts; ++i)
         {
             const float s = (i == 0) ? tmp[0] : (i == kPts) ? tmp[kPts] : (0.25f * tmp[static_cast<size_t>(i - 1)] + 0.5f * tmp[static_cast<size_t>(i)] + 0.25f * tmp[static_cast<size_t>(i + 1)]);
             auto& d = disp[static_cast<size_t>(i)];
-            d += (s - d) * (s > d ? 0.62f : 0.20f);
+            d += (s - d) * (s > d ? 0.62f : down);
         }
     }
 
     SDEQProcessor& processor;
     const RetroLookAndFeel& lnfRef;
     const ThemePalette& palette;
-    juce::dsp::FFT fft;
-    std::array<float, kFftSize> window {}, preRing {}, postRing {};
-    std::array<float, kFftSize * 2> fftData {};
-    std::array<float, kPts + 1> specPreDisp {}, specPostDisp {}, wEvalTan {};
+    juce::dsp::FFT fft11, fft12, fft13;
+    // Full 8192-sample rings (oldest first) for the primary display
+    // mode and, when the Stereo overlay is on, for Side.
+    std::array<float, kFftSizeMax> preRing8k {}, postRing8k {}, preRing8k2 {}, postRing8k2 {};
+    std::array<float, kFftSizeMax * 2> fftData {};
+    std::array<float, kPts + 1> specPreDisp {}, specPostDisp {}, specPreDisp2 {}, specPostDisp2 {},
+        specPeakPre {}, specPeakPost {}, wEvalTan {};
     std::array<int, kPts + 1> binIdx {};
     std::array<float, kPts + 1> binFrac {}, log2FreqRatio {};
     double cachedSr = 0.0;
+    int cachedFftSize = 0;
     juce::Image bgCache;
     int bgCacheW = 0, bgCacheH = 0;
     float bgCacheScale = 0.0f, bgCacheRange = 18.0f;
     bool bgCacheKeys = false, bgCacheValid = false;
-    juce::RangedAudioParameter* dragFreqParam = nullptr;
-    juce::RangedAudioParameter* dragYParam = nullptr;
+    std::vector<juce::RangedAudioParameter*> dragParams;
     int selectedBand = 0, dragBand = -1, tiltMode = 1;
+    int hoverBand = -1;
     bool showPre = true, freeze = false, showPianoKeys = false;
+    bool autoListen = false, autoListenEngaged = false, autoListenPrevSolo = false;
+    bool sortByFrequency = false;
     float displayRangeDb = 18.0f; // graph display range (+/- dB)
+    int specDecay = 0; // 0 = Fast, 1 = Med, 2 = Slow
+    bool specPeakHold = false, specStereoOverlay = false;
+    float specFloorDb = -72.0f;
+    std::set<int> multiSel;
+    std::vector<int> dragBands;
     juce::Point<float> hoverPos { -1.0f, -1.0f }, dragStartPos {};
-    float dragStartFreq = 1000.0f, dragStartGain = 0.0f, dragStartQNorm = 0.3f;
+    std::array<float, SDEQProcessor::kNumBands> dragStartFreq {}, dragStartGain {}, dragStartQNorm {};
 };
 } // namespace sd::ui

@@ -3,6 +3,7 @@
 #include "ui/RetroLookAndFeel.h"
 #include "ui/EQGraphComponent.h"
 #include <array>
+#include <cmath>
 #include <functional>
 #include <memory>
 
@@ -111,6 +112,53 @@ private:
 };
 } // namespace sd::ui
 
+namespace sd::ui
+{
+/**
+ * Transparent overlay on a band button: a mini GR bar along the
+ * bottom edge (live dynamic gain, 0-18 dB) and a highlight frame
+ * when the graph hovers that band. It never intercepts clicks.
+ */
+class GrBarOverlay : public juce::Component
+{
+public:
+    GrBarOverlay(SDEQProcessor& proc, int band, const RetroLookAndFeel& look)
+        : processor(proc), bandIdx(band), lnfRef(look)
+    {
+        setInterceptsMouseClicks(false, false);
+    }
+
+    void setHighlighted(bool v)
+    {
+        if (highlight != v) { highlight = v; repaint(); }
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto& pal = lnfRef.palette();
+        if (highlight)
+        {
+            g.setColour(pal.textMain);
+            g.drawRect(getLocalBounds().toFloat(), 1.0f);
+        }
+        const float gr = processor.getBandLiveDynGainDb(bandIdx);
+        if (std::abs(gr) > 0.05f)
+        {
+            const float frac = std::clamp(std::abs(gr) / 18.0f, 0.0f, 1.0f);
+            const float w = std::max(0.0f, static_cast<float>(getWidth()) - 4.0f);
+            g.setColour(pal.mainAccent);
+            g.fillRect(2.0f, static_cast<float>(getHeight()) - 4.0f, w * frac, 2.0f);
+        }
+    }
+
+private:
+    SDEQProcessor& processor;
+    int bandIdx;
+    const RetroLookAndFeel& lnfRef;
+    bool highlight = false;
+};
+} // namespace sd::ui
+
 class SDEQEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -121,18 +169,33 @@ public:
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
 private:
     void timerCallback() override;
     void selectBand(int b);
+    void selectBandKeepMulti(int b);
+    void selectBandKeepMultiFromGraph(int b);
     void syncSelectedBand();
     void rebindBandAttachments();
     void updateControlStates();
+    void updateBandButtonOrder();
     void showModeMenu(juce::Component* target);
     void showScMenu(juce::Component* target);
     void showAbMenu(juce::Component* target);
+    void showUserPresetMenu(juce::Component* target);
+    void showAnalyserMenu(juce::Component* target);
+    void showCharacterMenu(juce::Component* target);
+    void showListenMenu(juce::Component* target);
+    void showAutoGainMenu(juce::Component* target);
     void showNumericEntry(sd::ui::RetroSlider& knob);
+    void showNameEntry(const juce::String& initialText, std::function<void(const juce::String&)> onCommit);
     void hideNumericEntry(bool commit);
+    void setParamValue(const juce::String& id, float rawVal);
+    void setBandParamValue(int band, const juce::String& suffix, float rawVal);
+    void nudgeSelectedBand(float semitones, float gainDb);
 
     // E2 (priority 18): static-layer image cache. paint() blits the
     // cached sidebar / frames / headers / static labels and then draws
@@ -161,8 +224,15 @@ private:
     juce::ComboBox presetBox;
     juce::TextButton abBtn { "A" }, charBtn { "CLN" }, preBtn { "PRE" }, frzBtn { "FRZ" }, tiltBtn { "+4.5 dB" };
     juce::TextButton rangeBtn { "±18" }, keysBtn { "KEYS" };
+    juce::TextButton undoBtn { "UNDO" }, redoBtn { "REDO" }, userBtn { "USER" };
 
     std::array<juce::TextButton, SDEQProcessor::kNumBands> bandBtns;
+    std::array<std::unique_ptr<sd::ui::GrBarOverlay>, SDEQProcessor::kNumBands> grBars;
+    // Band button grid order (slot -> band) and its inverse. Identity
+    // unless frequency sorting is on.
+    std::array<int, SDEQProcessor::kNumBands> bandOrder {}, bandSlot {};
+    std::array<juce::String, SDEQProcessor::kNumBands> bandBtnTexts {};
+    bool sortBandButtons = false;
     juce::TextButton plusBtn { "+" }, minusBtn { "-" };
     juce::TextButton activeBtn { "ON" }, slopeBtn { "12 dB" };
     std::array<juce::TextButton, 8> typeBtns;
@@ -182,8 +252,27 @@ private:
     juce::TextEditor numericEditor;
     sd::ui::RetroSlider* numericTarget = nullptr;
     bool numericCommitting = false;
+    // Reused text-entry overlay for the user preset name. When set,
+    // hideNumericEntry(true) commits through this instead of a knob.
+    std::function<void(const juce::String&)> textEntryCommit;
+    bool textEntryActive = false;
     // Cached Auto Gain button state so updateControlStates() does not rebuild
     // its string every timer frame.
     bool lastAgOn = false;
     float lastAgDbShown = 1.0e9f;
+    juce::String lastGainTooltip;
+    // Output meter: latched clip (cleared by clicking the meter) and
+    // peak-hold levels in dBFS.
+    bool clipLatched = false;
+    float peakHoldDbL = -60.0f, peakHoldDbR = -60.0f;
+    // Auto-Listen (drag a node to solo it) and graph hover tracking.
+    bool autoListen = false;
+    int lastHoverBand = -2;
+    // A/B difference count, refreshed every 30 timer ticks.
+    int lastAbDiff = -2, abDiffCounter = 0;
+    // Analyser settings (editor-owned, not parameters; Stereo is an
+    // editor-local overlay mode on top of spec_mode).
+    int specDecayMode = 0;
+    bool specPeakHold = false, specStereoOverlay = false;
+    float specFloorDb = -72.0f;
 };

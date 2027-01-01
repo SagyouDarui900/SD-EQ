@@ -10,8 +10,8 @@ out_pin:right output
 
 options:gfx_hz=60
 
-// 12 sliders per band x up to 20 bands = 240 sliders (+ num_bands + 5 global = 246 <= 256 REAPER v6.79+ limit)
-// Bands 1-12 use slider1-144, globals slider145-149, num_bands slider150, bands 13-20 slider151-246
+// 12 sliders per band x up to 20 bands = 240 sliders (+ num_bands + 5 global + 2 UI (display range, piano keys) = 248 <= 256 REAPER v6.79+ limit)
+// Bands 1-12 use slider1-144, globals slider145-149, num_bands slider150, bands 13-20 slider151-246, UI slider247-248
 slider1:30<20,20000,1>-B1 Freq (Hz)
 slider2:0<-18,18,0.1>-B1 Gain (dB)
 slider3:0.71<0.2,12,0.01>-B1 Q
@@ -269,6 +269,8 @@ slider243:-18<-48,0,0.5>-B20 Dyn Thresh (dB)
 slider244:10<1,100,0.5>-B20 Dyn Attack (ms)
 slider245:80<10,1000,1>-B20 Dyn Release (ms)
 slider246:0<0,1,1>-B20 Dyn SC (0=INT,1=EXT3/4)
+slider247:1<0,2,1>-Display Range (0=+-12,1=+-18,2=+-30dB)
+slider248:0<0,1,1>-Piano Keys (0=Off,1=On)
 
 @init
 ext_nodenorm = 1;
@@ -342,6 +344,9 @@ cache_w = -1; cache_h = -1;
 spec_pre_on = 1;
 spec_freeze = 0;
 spec_tilt_mode = 1; // 0=0dB, 1=+4.5dB/oct, 2=+3.0dB/oct
+disp_range = 18.0; // graph display range (+/- dB) from slider247: 0=12, 1=18, 2=30
+show_keys = 0;     // piano keyboard strip on/off from slider248
+piano_h = 0.0;     // strip height in px (0 when off)
 
 smooth_c = 1.0 - exp(-1.0 / (0.005 * srate));
 delta_c  = 1.0 - exp(-1.0 / (0.080 * srate));
@@ -956,8 +961,40 @@ function draw_thick_arc(cx, cy, r, a_start, a_end, thick, segs) local(aa0, aa1, 
 );
 
 function freq_to_x(f, gx, gw) ( gx + gw * (log(max(20, min(20000, f)) / 20) / log(1000)); );
-function db_to_y(db, gy, gh) ( gy + gh * (0.5 - max(-18, min(18, db)) / 36.0); );
+function db_to_y(db, gy, gh) ( gy + gh * (0.5 - max(-disp_range, min(disp_range, db)) / (2.0 * disp_range)); );
 function in_rect(px, py, rx, ry, rw, rh) ( px >= rx && px <= rx + rw && py >= ry && py <= ry + rh; );
+
+// Piano keyboard helpers (mirror the VST3 KEYS strip): MIDI note to
+// frequency on the log axis, black-key test, key centre x, x clamp.
+function midi_freq(m) ( 440.0 * 2.0 ^ ((m - 69) / 12.0); );
+function is_black_key(m) local(pc) ( pc = ((m % 12) + 12) % 12; pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10; );
+function key_cx(m) ( freq_to_x(midi_freq(m), gx, gw); );
+function clamp_gx(x) ( max(gx, min(gx + gw, x)); );
+
+// Find the strongest pre-EQ spectrum peak near centre_hz (within
+// +/-1 octave). Returns the peak frequency, or -1 if the spectrum
+// is silent (below -60 dB) there. Used by Alt+double-click
+// (Spectrum Grab) on empty graph. The display curve carries the
+// tilt (up to +4.5 dB/oct) and a +6 dB offset, so the comparison
+// undoes the tilt first; otherwise the peak would be biased
+// toward high frequencies. Resolution is the 111-point display
+// curve (about 1.1 semitones). Mirrors the VST3 findSpectrumPeakHz.
+function find_spec_peak_hz(centre_hz) local(lo, hi, tilt_slope, best_db, best_hz, pt, f, v) (
+  lo = max(20.0, centre_hz * 0.5);
+  hi = min(20000.0, centre_hz * 2.0);
+  tilt_slope = spec_tilt_mode == 1 ? 4.5 : spec_tilt_mode == 2 ? 3.0 : 0.0;
+  best_db = -60.0; best_hz = -1.0;
+  pt = 0;
+  loop(SPEC_PTS,
+    f = 20.0 * exp(log(1000.0) * (pt / (SPEC_PTS - 1)));
+    (f >= lo && f <= hi) ? (
+      v = SPEC_PRE_DISP[pt] - tilt_slope * (log(f / 1000.0) / log(2.0)) - 6.0;
+      v > best_db ? ( best_db = v; best_hz = f; );
+    );
+    pt += 1;
+  );
+  best_hz;
+);
 
 function parse_edit_val(str) local(len, last_c, mul, val) (
   len = strlen(str); mul = 1.0;
@@ -1062,6 +1099,12 @@ sb_w = 164 * sc; main_x = ox + sb_w; main_w = (760 - 164) * sc;
 vis_h = 240 * sc; ctrl_y = oy + vis_h;
 gx = main_x + 14 * sc; gy = oy + 28 * sc; gw = 436 * sc; gh = 198 * sc;
 mx = gx + gw + 14 * sc; my = gy; mw = 118 * sc; mh = gh;
+
+// Display range / piano keys from the UI sliders (247/248). Display
+// only; the audio path and the +/-18 dB band gain range are unaffected.
+disp_range = slider247 < 0.5 ? 12.0 : slider247 < 1.5 ? 18.0 : 30.0;
+show_keys = slider248 > 0.5;
+piano_h = show_keys ? max(14.0 * sc, 13.0) : 0.0;
 
 is_silent = (peak_L < 0.0000316 && peak_R < 0.0000316);
 is_active_ui = (mouse_cap != 0 || mouse_wheel != 0 || edit_target != 0 || cache_w != gfx_w || cache_h != gfx_h);
@@ -1227,26 +1270,37 @@ set_hex(sb_act && !slider147 ? c_textInv : c_textMain);
 gfx_x = ox + 24 * sc; gfx_y = oy + 218 * sc;
 slider147 ? gfx_drawstr("GLOBAL BYPASS") : slider148 > 0.5 ? gfx_drawstr(sprintf(#, "B%d // SOLO", sel_band + 1)) : sb_act ? gfx_drawstr(sprintf(#, "B%d // ACTIVE", sel_band + 1)) : gfx_drawstr(sprintf(#, "B%d // MUTED", sel_band + 1));
 
-// Top Header Spec Tag + Interactive Analyzer Pills (PRE / FRZ / TILT)
+// Top Header Spec Tag + Interactive Analyzer Pills (PRE / FRZ / TILT / RANGE / KEYS)
 gfx_setfont(9);
 set_hex(c_textMain);
-gfx_x = gx + 124 * sc; gfx_y = oy + 8.5 * sc; gfx_drawstr("ZERO LATENCY // 6-48dB");
+gfx_x = gx + 124 * sc; gfx_y = oy + 8.5 * sc; gfx_drawstr("ZERO LATENCY");
 
-ap_pre_x = gx + gw - 150 * sc; ap_y = oy + 6 * sc; ap_h = 16 * sc;
-draw_capsule(ap_pre_x, ap_y, 44 * sc, ap_h, 8 * sc, spec_pre_on, spec_pre_on ? c_accent : c_baseBg, c_accent);
+ap_pre_x = gx + gw - 232 * sc; ap_y = oy + 6 * sc; ap_h = 16 * sc;
+draw_capsule(ap_pre_x, ap_y, 40 * sc, ap_h, 8 * sc, spec_pre_on, spec_pre_on ? c_accent : c_baseBg, c_accent);
 set_hex(spec_pre_on ? c_textInv : c_textMain);
-gfx_measurestr("PRE", plw, plh); gfx_x = ap_pre_x + (44 * sc - plw) * 0.5; gfx_y = ap_y + (ap_h - plh) * 0.5; gfx_drawstr("PRE");
+gfx_measurestr("PRE", plw, plh); gfx_x = ap_pre_x + (40 * sc - plw) * 0.5; gfx_y = ap_y + (ap_h - plh) * 0.5; gfx_drawstr("PRE");
 
-ap_frz_x = ap_pre_x + 48 * sc;
-draw_capsule(ap_frz_x, ap_y, 46 * sc, ap_h, 8 * sc, spec_freeze, spec_freeze ? c_textMain : c_baseBg, c_textMain);
+ap_frz_x = ap_pre_x + 44 * sc;
+draw_capsule(ap_frz_x, ap_y, 42 * sc, ap_h, 8 * sc, spec_freeze, spec_freeze ? c_textMain : c_baseBg, c_textMain);
 set_hex(spec_freeze ? c_textInv : c_textMain);
-gfx_measurestr("FRZ", flw, flh); gfx_x = ap_frz_x + (46 * sc - flw) * 0.5; gfx_y = ap_y + (ap_h - flh) * 0.5; gfx_drawstr("FRZ");
+gfx_measurestr("FRZ", flw, flh); gfx_x = ap_frz_x + (42 * sc - flw) * 0.5; gfx_y = ap_y + (ap_h - flh) * 0.5; gfx_drawstr("FRZ");
 
-ap_tlt_x = ap_frz_x + 50 * sc;
+ap_tlt_x = ap_frz_x + 46 * sc;
 tlt_lbl = spec_tilt_mode == 1 ? "+4.5dB" : spec_tilt_mode == 2 ? "+3.0dB" : "0dB";
-draw_capsule(ap_tlt_x, ap_y, 52 * sc, ap_h, 8 * sc, spec_tilt_mode > 0, spec_tilt_mode > 0 ? c_textMain : c_baseBg, c_textMain);
+draw_capsule(ap_tlt_x, ap_y, 48 * sc, ap_h, 8 * sc, spec_tilt_mode > 0, spec_tilt_mode > 0 ? c_textMain : c_baseBg, c_textMain);
 set_hex(spec_tilt_mode > 0 ? c_textInv : c_textMain);
-gfx_measurestr(tlt_lbl, tlw2, tlh2); gfx_x = ap_tlt_x + (52 * sc - tlw2) * 0.5; gfx_y = ap_y + (ap_h - tlh2) * 0.5; gfx_drawstr(tlt_lbl);
+gfx_measurestr(tlt_lbl, tlw2, tlh2); gfx_x = ap_tlt_x + (48 * sc - tlw2) * 0.5; gfx_y = ap_y + (ap_h - tlh2) * 0.5; gfx_drawstr(tlt_lbl);
+
+ap_rng_x = ap_tlt_x + 52 * sc;
+rng_lbl = disp_range == 12.0 ? "+-12" : disp_range == 30.0 ? "+-30" : "+-18";
+draw_capsule(ap_rng_x, ap_y, 44 * sc, ap_h, 8 * sc, 1, c_textMain, c_textMain);
+set_hex(c_textInv);
+gfx_measurestr(rng_lbl, rgw, rgh); gfx_x = ap_rng_x + (44 * sc - rgw) * 0.5; gfx_y = ap_y + (ap_h - rgh) * 0.5; gfx_drawstr(rng_lbl);
+
+ap_key_x = ap_rng_x + 48 * sc;
+draw_capsule(ap_key_x, ap_y, 42 * sc, ap_h, 8 * sc, show_keys, show_keys ? c_accent : c_baseBg, c_accent);
+set_hex(show_keys ? c_textInv : c_textMain);
+gfx_measurestr("KEYS", kyw, kyh); gfx_x = ap_key_x + (42 * sc - kyw) * 0.5; gfx_y = ap_y + (ap_h - kyh) * 0.5; gfx_drawstr("KEYS");
 
 // 1. Update Pre-EQ & Post-EQ Tilted Continuous Spectrums
 update_spec_curve(SPEC_PRE_RING, SPEC_PRE_DISP);
@@ -1371,6 +1425,9 @@ loop(N_PTS,
 );
 
 // 4. Draw Crisp Grid Lines & Axis Labels over Fills
+// Horizontal grid lines at +/-1/3 and +/-2/3 of the display range
+// (mirrors the VST3 grid); labels show the +/-2/3 value.
+gl_third = disp_range / 3.0; gl_two = disp_range * 2.0 / 3.0;
 set_hex(c_border);
 lx = freq_to_x(50, gx, gw);    gfx_line(lx, gy + 2*sc, lx, gy + gh - 2*sc);
 lx = freq_to_x(100, gx, gw);   gfx_line(lx, gy + 2*sc, lx, gy + gh - 2*sc);
@@ -1380,10 +1437,10 @@ lx = freq_to_x(1000, gx, gw);  gfx_line(lx, gy + 2*sc, lx, gy + gh - 2*sc);
 lx = freq_to_x(2000, gx, gw);  gfx_line(lx, gy + 2*sc, lx, gy + gh - 2*sc);
 lx = freq_to_x(5000, gx, gw);  gfx_line(lx, gy + 2*sc, lx, gy + gh - 2*sc);
 lx = freq_to_x(10000, gx, gw); gfx_line(lx, gy + 2*sc, lx, gy + gh - 2*sc);
-ly = db_to_y(12, gy, gh);  gfx_line(gx + 2*sc, ly, gx + gw - 2*sc, ly);
-ly = db_to_y(6, gy, gh);   gfx_line(gx + 2*sc, ly, gx + gw - 2*sc, ly);
-ly = db_to_y(-6, gy, gh);  gfx_line(gx + 2*sc, ly, gx + gw - 2*sc, ly);
-ly = db_to_y(-12, gy, gh); gfx_line(gx + 2*sc, ly, gx + gw - 2*sc, ly);
+ly = db_to_y(gl_two, gy, gh);  gfx_line(gx + 2*sc, ly, gx + gw - 2*sc, ly);
+ly = db_to_y(gl_third, gy, gh);   gfx_line(gx + 2*sc, ly, gx + gw - 2*sc, ly);
+ly = db_to_y(-gl_third, gy, gh);  gfx_line(gx + 2*sc, ly, gx + gw - 2*sc, ly);
+ly = db_to_y(-gl_two, gy, gh); gfx_line(gx + 2*sc, ly, gx + gw - 2*sc, ly);
 set_hex(c_textMain);
 gfx_line(gx + 2*sc, ly0, gx + gw - 2*sc, ly0);
 i = 0; loop(3,
@@ -1394,12 +1451,13 @@ i = 0; loop(3,
 );
 gfx_setfont(9);
 set_hex(c_textMain);
-gfx_x = freq_to_x(100, gx, gw) + 2*sc;   gfx_y = gy + gh - 12*sc; gfx_drawstr("100");
-gfx_x = freq_to_x(1000, gx, gw) + 2*sc;  gfx_y = gy + gh - 12*sc; gfx_drawstr("1k");
-gfx_x = freq_to_x(10000, gx, gw) + 2*sc; gfx_y = gy + gh - 12*sc; gfx_drawstr("10k");
-gfx_x = gx + 4*sc; gfx_y = db_to_y(12, gy, gh) + 2*sc;   gfx_drawstr("+12");
+freq_lbl_y = gy + gh - piano_h - 12 * sc;
+gfx_x = freq_to_x(100, gx, gw) + 2*sc;   gfx_y = freq_lbl_y; gfx_drawstr("100");
+gfx_x = freq_to_x(1000, gx, gw) + 2*sc;  gfx_y = freq_lbl_y; gfx_drawstr("1k");
+gfx_x = freq_to_x(10000, gx, gw) + 2*sc; gfx_y = freq_lbl_y; gfx_drawstr("10k");
+gfx_x = gx + 4*sc; gfx_y = db_to_y(gl_two, gy, gh) + 2*sc;   gfx_drawstr(sprintf(#, "+%d", floor(gl_two + 0.5)));
 gfx_x = gx + 4*sc; gfx_y = ly0 + 2*sc;                    gfx_drawstr("0");
-gfx_x = gx + 4*sc; gfx_y = db_to_y(-12, gy, gh) - 11*sc; gfx_drawstr("-12");
+gfx_x = gx + 4*sc; gfx_y = db_to_y(-gl_two, gy, gh) - 11*sc; gfx_drawstr(sprintf(#, "-%d", floor(gl_two + 0.5)));
 
 // 5. Draw Pre-EQ Ghost Contour, Post-EQ Contour, and EQ Curves on Top
 pt = 0;
@@ -1437,11 +1495,66 @@ loop(N_PTS,
   pt += 1;
 );
 
+// 5b. Piano keyboard strip along the bottom of the graph (toggleable
+// with the KEYS pill / slider248): keys from 20 Hz to 20 kHz on the log
+// frequency axis. Each note's frequency sits at the centre of its key:
+// a white key spans from the midpoint to the previous white note to the
+// midpoint to the next white note, so the white keys are continuous;
+// a black key spans one semitone centred on its note and is filled on
+// top (70% height, so the white keys show below it). C labels are
+// centred on their key. The strip is opaque and covers the bottom of
+// the spectrum/curve; it is off by default. Mirrors the VST3 KEYS strip.
+show_keys ? (
+  pStripY = gy + gh - piano_h;
+  set_hex(c_baseBg); gfx_rect(gx, pStripY, gw, piano_h);
+  m = 15;
+  loop(121,
+    !is_black_key(m) ? (
+      pm = is_black_key(m - 1) ? m - 2 : m - 1;
+      nm = is_black_key(m + 1) ? m + 2 : m + 1;
+      xc = key_cx(m);
+      x0 = clamp_gx(0.5 * (key_cx(pm) + xc));
+      x1 = clamp_gx(0.5 * (xc + key_cx(nm)));
+      x1 - x0 >= 0.5 ? (
+        set_hex(c_border);
+        gfx_line(x0, pStripY, x1, pStripY, 1);
+        gfx_line(x0, pStripY, x0, pStripY + piano_h, 1);
+        gfx_line(x1, pStripY, x1, pStripY + piano_h, 1);
+        gfx_line(x0, pStripY + piano_h, x1, pStripY + piano_h, 1);
+      );
+    );
+    m += 1;
+  );
+  m = 15;
+  loop(121,
+    is_black_key(m) ? (
+      xc = key_cx(m);
+      x0 = clamp_gx(0.5 * (key_cx(m - 1) + xc));
+      x1 = clamp_gx(0.5 * (xc + key_cx(m + 1)));
+      x1 - x0 >= 0.5 ? (
+        set_hex(c_textMain);
+        gfx_rect(x0, pStripY, x1 - x0, piano_h * 0.7);
+      );
+    );
+    m += 1;
+  );
+  gfx_setfont(9);
+  set_hex(c_textMain);
+  m = 24;
+  loop(10,
+    sprintf(#c_lbl, "C%d", floor(m / 12) - 1);
+    gfx_measurestr(#c_lbl, cw, ch);
+    cx = key_cx(m) - cw * 0.5;
+    cx + cw <= gx + gw ? ( gfx_x = cx; gfx_y = pStripY; gfx_drawstr(#c_lbl); );
+    m += 12;
+  );
+);
+
 // 6. Hover Frequency / Musical Note / dB Readout inside Graph
 in_rect(mouse_x, mouse_y, gx + 2*sc, gy + 2*sc, gw - 4*sc, gh - 4*sc) ? (
   ht = max(0.0, min(1.0, (mouse_x - gx) / gw));
   hf = 20.0 * exp(log(1000.0) * ht);
-  hdb = (0.5 - (mouse_y - gy) / gh) * 36.0;
+  hdb = (0.5 - (mouse_y - gy) / gh) * (2.0 * disp_range);
   h_semi = floor(12.0 * (log(hf / 440.0) / log(2.0)) + 69.5);
   h_oct = floor(h_semi / 12) - 1;
   h_n = ((h_semi % 12) + 12) % 12;
@@ -1833,7 +1946,15 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
         sel_band = nb;
         nt = max(0, min(1, (mouse_x - gx) / gw));
         nf = 20 * exp(log(1000) * nt);
-        ng = max(-18, min(18, (0.5 - (mouse_y - gy) / gh) * 36.0));
+        ng = max(-18, min(18, (0.5 - (mouse_y - gy) / gh) * (2.0 * disp_range)));
+        alt_held ? (
+          // Spectrum Grab: snap to the strongest pre-EQ peak within
+          // +/-1 octave of the cursor and start flat (0 dB). With a
+          // silent spectrum the cursor frequency is kept.
+          pk = find_spec_peak_hz(nf);
+          pk > 0 ? nf = pk;
+          ng = 0.0;
+        );
         slider(b_sl(nb, 0)) = nf; slider(b_sl(nb, 1)) = ng; slider(b_sl(nb, 3)) = 0; slider(b_sl(nb, 5)) = 1;
         sliderchange(b_sl(nb, 0)); sliderchange(b_sl(nb, 1)); sliderchange(b_sl(nb, 3)); sliderchange(b_sl(nb, 5));
       );
@@ -1843,9 +1964,20 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
     );
   ) : (
     handled = 0;
-    in_rect(mouse_x, mouse_y, ap_pre_x, ap_y, 44 * sc, ap_h) ? ( spec_pre_on = 1 - spec_pre_on; handled = 1; );
-    !handled && in_rect(mouse_x, mouse_y, ap_frz_x, ap_y, 46 * sc, ap_h) ? ( spec_freeze = 1 - spec_freeze; handled = 1; );
-    !handled && in_rect(mouse_x, mouse_y, ap_tlt_x, ap_y, 52 * sc, ap_h) ? ( spec_tilt_mode = (spec_tilt_mode + 1) % 3; handled = 1; );
+    in_rect(mouse_x, mouse_y, ap_pre_x, ap_y, 40 * sc, ap_h) ? ( spec_pre_on = 1 - spec_pre_on; handled = 1; );
+    !handled && in_rect(mouse_x, mouse_y, ap_frz_x, ap_y, 42 * sc, ap_h) ? ( spec_freeze = 1 - spec_freeze; handled = 1; );
+    !handled && in_rect(mouse_x, mouse_y, ap_tlt_x, ap_y, 48 * sc, ap_h) ? ( spec_tilt_mode = (spec_tilt_mode + 1) % 3; handled = 1; );
+    !handled && in_rect(mouse_x, mouse_y, ap_rng_x, ap_y, 44 * sc, ap_h) ? (
+      // Display range cycles +/-18 -> +/-12 -> +/-30 dB (same order as the VST3 range button)
+      slider247 = slider247 < 0.5 ? 2 : slider247 < 1.5 ? 0 : 1;
+      sliderchange(247);
+      handled = 1;
+    );
+    !handled && in_rect(mouse_x, mouse_y, ap_key_x, ap_y, 42 * sc, ap_h) ? (
+      slider248 = 1 - slider248;
+      sliderchange(248);
+      handled = 1;
+    );
     bi = 0;
     loop(g_num_bands + 2,
       band_btn_pos(bi);
@@ -1965,7 +2097,7 @@ fine_mul = shift_held ? (1.0 / 7.5) : 1.0;
       slider(b_sl(drag_band, 2)) = 0.2 * exp(log(60.0) * nq_new);
       sliderchange(b_sl(drag_band, 2));
     ) : (
-      slider(b_sl(drag_band, 1)) = max(-18, min(18, drag_start_gain + (dy / gh) * 36.0 * fine_mul));
+      slider(b_sl(drag_band, 1)) = max(-18, min(18, drag_start_gain + (dy / gh) * (2.0 * disp_range) * fine_mul));
       sliderchange(b_sl(drag_band, 1));
     );
   ) : drag_mode == 2 ? (
