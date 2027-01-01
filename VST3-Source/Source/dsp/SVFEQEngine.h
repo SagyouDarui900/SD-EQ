@@ -316,12 +316,14 @@ public:
         }
         if (rampActive)
         {
-            for (int st = 0; st < 4; ++st)
+            const int nSt = numStagesFor(type, slope);
+            for (int st = 0; st < nSt; ++st)
                 addCoeffs(curC[static_cast<size_t>(st)], stepC[static_cast<size_t>(st)]);
             curA1_1p += stepA1_1p;
             if (--rampRemaining <= 0)
             {
-                curC = tgtC;
+                for (int st = 0; st < nSt; ++st)
+                    curC[static_cast<size_t>(st)] = tgtC[static_cast<size_t>(st)];
                 curA1_1p = tgtA1_1p;
                 rampActive = false;
             }
@@ -449,8 +451,120 @@ public:
 
         if (!isStatic)
         {
+            // Fast path for the most common dynamic band: single-stage stereo
+            // SVF with full-band BPF detector and peak envelope (no smoothing).
+            const bool isHpLp = (type == FilterType::HighPass || type == FilterType::LowPass);
+            const bool is1Pole = isHpLp && (slope == FilterSlope::dB6);
+            const bool hasOddPole = isHpLp && (slope == FilterSlope::dB18);
+            const int numStages = numStagesFor(type, slope);
+            const bool fastDyn = dynActive && coeffValid && !finalTickPending
+                && !freqS.isSmoothing() && !gainS.isSmoothing() && !qS.isSmoothing()
+                && !is1Pole && !hasOddPole && numStages == 1
+                && stereo == StereoMode::Stereo
+                && scFilter == SidechainFilter::Full && !dynRmsDetect;
+
+            if (!fastDyn)
+            {
+                for (int i = 0; i < n; ++i)
+                    processSample(lBuf[i], rBuf[i], scLBuf ? scLBuf[i] : 0.0f, scRBuf ? scRBuf[i] : 0.0f);
+                return;
+            }
+
+            const float fc = std::clamp(freqS.getCurrentValue(), 20.0f, static_cast<float>(sr * 0.45));
+            const float gdb = gainS.getCurrentValue();
+            const float qv = std::clamp(qS.getCurrentValue(), 0.2f, 12.0f);
+            float s1L = ic1L[0], s2L = ic2L[0], s1R = ic1R[0], s2R = ic2R[0];
+            float d1 = detIc1, d2 = detIc2;
+            float envLoc = env;
+            CoeffSet c = curC[0];
+            CoeffSet scStep = stepC[0];
+
             for (int i = 0; i < n; ++i)
-                processSample(lBuf[i], rBuf[i], scLBuf ? scLBuf[i] : 0.0f, scRBuf ? scRBuf[i] : 0.0f);
+            {
+                const float xl = std::isfinite(lBuf[i]) ? lBuf[i] : 0.0f;
+                const float xr = std::isfinite(rBuf[i]) ? rBuf[i] : 0.0f;
+                const float scL = (extSC && scLBuf && std::isfinite(scLBuf[i])) ? scLBuf[i] : 0.0f;
+                const float scR = (extSC && scRBuf && std::isfinite(scRBuf[i])) ? scRBuf[i] : 0.0f;
+
+                if (samplesSinceTick < coeffInterval)
+                    ++samplesSinceTick;
+
+                const bool detStale = !detValid || fc != detFc || qv != detQv;
+                const bool dynTickWanted = detStale || scDirty || envLoc >= kEnvFloor || envAtTick >= kEnvFloor;
+                if (dynTickWanted)
+                {
+                    if (coeffCountdown <= 0)
+                    {
+                        ic1L[0] = s1L; ic2L[0] = s2L; ic1R[0] = s1R; ic2R[0] = s2R;
+                        detIc1 = d1; detIc2 = d2;
+                        env = envLoc;
+                        curC[0] = c;
+                        controlTick(fc, gdb, qv, false, true);
+                        c = curC[0];
+                        scStep = stepC[0];
+                        coeffCountdown = coeffInterval - 1;
+                    }
+                    else
+                    {
+                        --coeffCountdown;
+                    }
+                }
+                else
+                {
+                    coeffCountdown = 0;
+                }
+
+                if (rampActive)
+                {
+                    addCoeffs(c, scStep);
+                    if (--rampRemaining <= 0)
+                    {
+                        c = tgtC[0];
+                        rampActive = false;
+                    }
+                }
+
+                // Detector BPF + peak envelope
+                const float dL = extSC ? scL : xl;
+                const float dR = extSC ? scR : xr;
+                const float detIn = (std::abs(dL) >= std::abs(dR)) ? dL : dR;
+                const float dv3 = detIn - d2;
+                const float dv1 = detA1 * d1 + detA2 * dv3;
+                const float dv2 = d2 + detA2 * d1 + detA3 * dv3;
+                d1 = 2.0f * dv1 - d1;
+                d2 = 2.0f * dv2 - d2;
+                guardStateValue(d1);
+                guardStateValue(d2);
+                const float detSig = std::abs(dv1 * detK);
+                envLoc += (detSig - envLoc) * (detSig > envLoc ? attC : relC);
+                if (!std::isfinite(envLoc)) envLoc = 0.0f;
+                if (envLoc > kEnvFloor && (envLoc > envAtTick * 1.06f || envLoc < envAtTick * 0.9434f))
+                    coeffCountdown = 0;
+
+                // Main stereo SVF stage
+                const float v3L = xl - s2L;
+                const float v1L = c.a1 * s1L + c.a2 * v3L;
+                const float v2L = s2L + c.a2 * s1L + c.a3 * v3L;
+                s1L = 2.0f * v1L - s1L;
+                s2L = 2.0f * v2L - s2L;
+                guardStateValue(s1L);
+                guardStateValue(s2L);
+                lBuf[i] = c.m0 * xl + c.m1 * v1L + c.m2 * v2L;
+
+                const float v3R = xr - s2R;
+                const float v1R = c.a1 * s1R + c.a2 * v3R;
+                const float v2R = s2R + c.a2 * s1R + c.a3 * v3R;
+                s1R = 2.0f * v1R - s1R;
+                s2R = 2.0f * v2R - s2R;
+                guardStateValue(s1R);
+                guardStateValue(s2R);
+                rBuf[i] = c.m0 * xr + c.m1 * v1R + c.m2 * v2R;
+            }
+
+            ic1L[0] = s1L; ic2L[0] = s2L; ic1R[0] = s1R; ic2R[0] = s2R;
+            detIc1 = d1; detIc2 = d2;
+            env = envLoc;
+            curC[0] = c;
             return;
         }
 
@@ -785,17 +899,33 @@ private:
         }
         else
         {
-            // Ramp over the actual tick spacing: when the adaptive tick
-            // fires early during a fast envelope move, a full-interval
-            // ramp would lag the target by ~half an interval.
-            const int rampLen = std::clamp(samplesSinceTick, 1, coeffInterval);
-            const float inv = 1.0f / static_cast<float>(rampLen);
-            for (int st = 0; st < 4; ++st)
-                subCoeffsScaled(stepC[static_cast<size_t>(st)], tgtC[static_cast<size_t>(st)],
-                                curC[static_cast<size_t>(st)], inv);
-            stepA1_1p = (tgtA1_1p - curA1_1p) * inv;
-            rampRemaining = rampLen;
-            rampActive = true;
+            const int nSt = numStagesFor(type, slope);
+            bool anyDiff = (tgtA1_1p != curA1_1p);
+            for (int st = 0; st < nSt && !anyDiff; ++st)
+            {
+                const auto& t = tgtC[static_cast<size_t>(st)];
+                const auto& cc = curC[static_cast<size_t>(st)];
+                anyDiff = (t.a1 != cc.a1) || (t.a2 != cc.a2) || (t.a3 != cc.a3)
+                       || (t.m0 != cc.m0) || (t.m1 != cc.m1) || (t.m2 != cc.m2);
+            }
+            if (!anyDiff)
+            {
+                rampActive = false;
+            }
+            else
+            {
+                // Ramp over the actual tick spacing: when the adaptive tick
+                // fires early during a fast envelope move, a full-interval
+                // ramp would lag the target by ~half an interval.
+                const int rampLen = std::clamp(samplesSinceTick, 1, coeffInterval);
+                const float inv = 1.0f / static_cast<float>(rampLen);
+                for (int st = 0; st < nSt; ++st)
+                    subCoeffsScaled(stepC[static_cast<size_t>(st)], tgtC[static_cast<size_t>(st)],
+                                    curC[static_cast<size_t>(st)], inv);
+                stepA1_1p = (tgtA1_1p - curA1_1p) * inv;
+                rampRemaining = rampLen;
+                rampActive = true;
+            }
         }
         samplesSinceTick = 0;
         coeffValid = true;
