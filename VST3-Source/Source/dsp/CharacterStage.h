@@ -199,20 +199,30 @@ private:
         float osSampleAt(int wpIdx, const std::array<float, kTaps>& hUp, const std::array<float, kTaps>& hDn,
                          float nlBlend, float drive) noexcept
         {
-            // Upsample x2 (polyphase halfband): even phase is the centre
-            // tap only, odd phase uses the odd taps.
+            // Upsample x2 (symmetric polyphase halfband): even phase is the
+            // centre tap only; odd phase folds the 32 odd taps into 16 pairs.
             const float y0 = hUp[static_cast<size_t>(kHalf)] * xAt(wpIdx, kHalf / 2);
             float y1 = 0.0f;
-            for (int i = 1; i < kTaps; i += 2)
-                y1 += hUp[static_cast<size_t>(i)] * xAt(wpIdx, (i - 1) / 2);
+            for (int i = 1; i < kHalf; i += 2)
+            {
+                const int dA = (i - 1) >> 1;
+                const int dB = (kTaps - 1 - i - 1) >> 1;
+                y1 += hUp[static_cast<size_t>(i)] * (xAt(wpIdx, dA) + xAt(wpIdx, dB));
+            }
 
             uHist[static_cast<size_t>(uWp)] = nonlinearity(y0, nlBlend, drive);
             uHist[static_cast<size_t>((uWp + 1) & (kUHistSize - 1))] = nonlinearity(y1, nlBlend, drive);
 
-            // Downsample: z[n] = sum_i hDn[i] * u[2n - i]
-            float z = 0.0f;
-            for (int i = 0; i < kTaps; ++i)
-                z += hDn[static_cast<size_t>(i)] * uHist[static_cast<size_t>((uWp - i) & (kUHistSize - 1))];
+            // Downsample (symmetric halfband): even taps except kHalf are zero,
+            // and the 32 odd taps fold into 16 symmetric pairs.
+            float z = hDn[static_cast<size_t>(kHalf)]
+                    * uHist[static_cast<size_t>((uWp - kHalf) & (kUHistSize - 1))];
+            for (int i = 1; i < kHalf; i += 2)
+            {
+                const float uA = uHist[static_cast<size_t>((uWp - i) & (kUHistSize - 1))];
+                const float uB = uHist[static_cast<size_t>((uWp - (kTaps - 1 - i)) & (kUHistSize - 1))];
+                z += hDn[static_cast<size_t>(i)] * (uA + uB);
+            }
 
             uWp = (uWp + 2) & (kUHistSize - 1);
             return z;
