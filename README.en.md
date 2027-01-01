@@ -7,7 +7,7 @@ SD-EQ is a parametric and dynamic equalizer that runs as a REAPER JSFX and as a 
 - **Format**: JSFX, VST3
 - **Supported OS**: Windows (VST3 build and distributed binary), any environment where REAPER runs (JSFX)
 - **Framework**: JUCE 8 (VST3), C++20
-- **Version**: 1.2.2
+- **Version**: 1.3.0
 - **License**: Source code under the MIT License. The VST3 binary built with JUCE 8 is subject to the AGPLv3 terms (see "License").
 
 ## Features
