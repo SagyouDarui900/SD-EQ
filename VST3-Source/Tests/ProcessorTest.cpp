@@ -25,7 +25,8 @@ void setParam(SDEQProcessor& p, const char* id, float rawValue)
 
 struct Rig
 {
-    SDEQProcessor proc;
+    std::unique_ptr<SDEQProcessor> procPtr = std::make_unique<SDEQProcessor>();
+    SDEQProcessor& proc = *procPtr;
     juce::AudioBuffer<float> buf { 4, 512 }; // main stereo + sidechain stereo
     juce::MidiBuffer midi;
     int64_t pos = 0;
@@ -349,7 +350,8 @@ int main()
         for (double testSr : { 44100.0, 192000.0 })
             for (int blockSize : { 32, 16384 })
             {
-                SDEQProcessor proc;
+                auto procPtr = std::make_unique<SDEQProcessor>();
+                SDEQProcessor& proc = *procPtr;
                 juce::AudioProcessor::BusesLayout layout;
                 layout.inputBuses.add(juce::AudioChannelSet::stereo());
                 layout.inputBuses.add(juce::AudioChannelSet::stereo());
